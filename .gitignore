@@ -1,0 +1,38 @@
+# Build outputs & portable releases
+build/
+dist/
+out/
+
+# Downloaded third-party SDKs / signed drivers (fetched via scripts/fetch_deps.ps1)
+third_party/
+
+# Frontend dependencies & bundle outputs
+ui_web/node_modules/
+ui_web/dist/
+
+# Runtime portable config & local secrets
+data/
+*.tok
+*.log
+.env
+.env.*
+config/local.json
+
+# Compiled binaries & MSVC artifacts
+*.exe
+*.dll
+*.sys
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.obj
+*.res
+*.zip
+*.tsbuildinfo
+
+# IDE / OS noise
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini
