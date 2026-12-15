@@ -101,17 +101,32 @@ function Probe([string]$Phase) {
 # script, so we can make the real locked exe fetch the IP, and start curl.exe as its child.
 function Get-AntigravityIps([int]$TimeoutSec = 6) {
     if (-not $script:AgExe) { return @{ Self = 'n/a'; Child = 'n/a' } }
-    $env:ELECTRON_RUN_AS_NODE = '1'
-    try {
-        $ms = $TimeoutSec * 1000
-        $self = Get-PublicIp { & $script:AgExe -e ("const c=new AbortController();setTimeout(()=>c.abort(),$ms);" +
-            "fetch('https://api.ipify.org',{signal:c.signal}).then(r=>r.text()).then(t=>console.log(t)).catch(()=>console.log(''))") }
-        $child = Get-PublicIp { & $script:AgExe -e ("const r=require('child_process').spawnSync('curl.exe',['-s','-m','$TimeoutSec','https://api.ipify.org']);" +
-            "console.log(String(r.stdout||'').trim())") }
-    } finally {
-        Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-    }
+    $ms = $TimeoutSec * 1000
+    $selfJs = "const c=new AbortController();const t=setTimeout(()=>c.abort(),$ms);" +
+              "fetch('https://api.ipify.org',{signal:c.signal}).then(r=>r.text()).then(x=>{clearTimeout(t);console.log(x)}).catch(()=>console.log(''))"
+    $childJs = "const r=require('child_process').spawnSync('curl.exe',['-s','-m','$TimeoutSec','https://api.ipify.org']);" +
+               "console.log(String(r.stdout||'').trim())"
+    $self = Get-PublicIp { Invoke-Captured $script:AgExe @('-e', $selfJs) ($TimeoutSec + 8) @{ ELECTRON_RUN_AS_NODE = '1' } }
+    $child = Get-PublicIp { Invoke-Captured $script:AgExe @('-e', $childJs) ($TimeoutSec + 8) @{ ELECTRON_RUN_AS_NODE = '1' } }
     return @{ Self = $self; Child = $child }
+}
+
+# Antigravity.exe is a window (GUI) program. From a script file, PowerShell's `& exe` does not
+# capture what such a program prints, so start it directly and read its stdout.
+function Invoke-Captured([string]$Exe, [string[]]$ArgList, [int]$TimeoutSec, [hashtable]$Env = @{}) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = ($ArgList | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    foreach ($k in $Env.Keys) { $psi.EnvironmentVariables[$k] = $Env[$k] }
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEndAsync()
+    $null = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) { try { $p.Kill() } catch {}; return '' }
+    return $out.Result
 }
 
 function Show-Note([string]$text, [int]$seconds = 25) {
