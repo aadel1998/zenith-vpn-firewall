@@ -258,6 +258,8 @@ private:
     void reconcile_now(bool force_sync) {
         std::lock_guard<std::mutex> lock(reconcile_mu_);
 
+        // Consume before taking the snapshot so concurrent edits remain pending.
+        const bool dirty = rules_dirty_.exchange(false);
         auto scanned = adapters_.scan();
         rule_engine_.update_adapters(scanned);
 
@@ -332,7 +334,7 @@ private:
             }
         }
 
-        if (!topology_changed && !rules_dirty_.exchange(false)) {
+        if (!topology_changed && !dirty) {
             return;
         }
 
@@ -396,6 +398,7 @@ private:
             if (!portable_mode_) cfg.settings.boot_time_kill_switch = true;
             if (!wfp_.sync_rules(cfg, scanned, running_exes, blocked_domain_ips,
                                  divert_ && divert_->is_running(), sync_err)) {
+                rules_dirty_.store(true);
                 set_last_error(sync_err);
             }
         }
