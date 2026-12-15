@@ -17,8 +17,12 @@
 param(
     [string]$Label = 'run',
     [string]$VpnVendorTag = 'expressvpn',
-    [int]$MaxSeconds = 180
+    [int]$MaxSeconds = 180,
+    # Watch mode: after locking, keep checking every few seconds for this long, and pop up
+    # "disconnect the VPN now" / "reconnect it now" so a person can drop the VPN mid-use.
+    [int]$WatchSeconds = 0
 )
+if ($WatchSeconds -gt 0 -and $MaxSeconds -lt $WatchSeconds + 120) { $MaxSeconds = $WatchSeconds + 120 }
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -92,6 +96,54 @@ function Probe([string]$Phase) {
         $Phase, $edgeIp, $childIp, $curlIp, $psIp)
 }
 
+function Show-Note([string]$text, [int]$seconds = 25) {
+    # Non-blocking desktop popup + beep, so the person running the test knows what to do now.
+    $safe = $text.Replace("'", "''")
+    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command',
+        "(New-Object -ComObject WScript.Shell).Popup('$safe', $seconds, 'Zenith live test', 0x40 + 0x40000) | Out-Null" | Out-Null
+    try { [console]::Beep(880, 300); [console]::Beep(660, 300) } catch {}
+}
+
+function Quick-Ip([scriptblock]$Fetch) { Get-PublicIp $Fetch }
+
+function Watch-Drop {
+    $dropAt = 25
+    $reconnectAt = [Math]::Max($dropAt + 30, $WatchSeconds - 45)
+    $dropShown = $false; $reconnectShown = $false
+
+    # A long download started by the locked parent BEFORE the drop. It must be cut when the VPN
+    # drops (existing connections are killed), not keep flowing over Wi-Fi.
+    $dl = Join-Path $env:TEMP 'zenith_live_download.txt'
+    Remove-Item $dl -ErrorAction SilentlyContinue
+    $dlProc = Start-Process $script:Parent -ArgumentList '/c', ('curl.exe -s -o NUL --limit-rate 40k -m ' + ($WatchSeconds + 30) +
+        ' -w "bytes=%{size_download} exit=%{exitcode}" https://speed.cloudflare.com/__down?bytes=200000000 > "' + $dl + '" 2>&1') `
+        -WindowStyle Hidden -PassThru
+    Log 'watch: long download started by the locked parent'
+
+    Show-Note 'Zenith test: keep ExpressVPN CONNECTED for now. I will tell you when to disconnect it.' 15
+    $start = Get-Date
+    while (((Get-Date) - $start).TotalSeconds -lt $WatchSeconds) {
+        $t = [int]((Get-Date) - $start).TotalSeconds
+        if (-not $dropShown -and $t -ge $dropAt) {
+            Show-Note 'Zenith test: DISCONNECT ExpressVPN NOW.' 25; $dropShown = $true; Log "watch t=${t}s: >>> asked to DISCONNECT the VPN"
+        }
+        if (-not $reconnectShown -and $t -ge $reconnectAt) {
+            Show-Note 'Zenith test: RECONNECT ExpressVPN NOW.' 25; $reconnectShown = $true; Log "watch t=${t}s: >>> asked to RECONNECT the VPN"
+        }
+        $vpnUp = '?'
+        try { $vpnUp = (Invoke-Rpc 'get_snapshot' -TimeoutMs 5000).result.status.active_primary_vpn_up } catch { $vpnUp = 'RPC_FAIL' }
+        $child = Quick-Ip { & $script:Parent /c 'curl.exe -s -m 5 https://api.ipify.org' }
+        $free = Quick-Ip { & curl.exe -s -m 5 https://api.ipify.org }
+        $dlState = if ($dlProc.HasExited) { 'ENDED' } else { 'running' }
+        Log ("watch t={0,3}s vpn_up={1,-5} child_of_locked={2,-15} curl(free)={3,-15} long_download={4}" -f $t, $vpnUp, $child, $free, $dlState)
+        Start-Sleep 2
+    }
+    if (-not $dlProc.HasExited) { try { $dlProc.Kill() } catch {} }
+    Log ('watch: long download result: ' + ((Get-Content $dl -Raw -ErrorAction SilentlyContinue) -replace '\s+', ' '))
+    Probe 'watch_end'
+    Show-Note 'Zenith test: done. You can close this.' 10
+}
+
 # --- Start --------------------------------------------------------------------------------------
 Remove-Item $Result -Force -ErrorAction SilentlyContinue
 Set-Content -Path $Result -Value "Zenith live test '$Label' $(Get-Date -Format s)" -Encoding utf8
@@ -153,6 +205,7 @@ try {
         $st.active_primary_vpn_up, $st.last_error)
 
     Probe 'engine_on'
+    if ($WatchSeconds -gt 0) { Watch-Drop }
 
     $st = (Invoke-Rpc 'get_snapshot').result.status
     Log ("after probe: rpc_alive=yes routed_pkts={0} blocked_pkts={1}" -f $st.total_vpn_routed_packets, $st.total_blocked_packets)
