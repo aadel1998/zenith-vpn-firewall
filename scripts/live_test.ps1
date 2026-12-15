@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   End-to-end kill-switch test on a real PC: locks Microsoft Edge (and a test "parent" program's
   children) to the Primary VPN, then checks which public IP each program gets.
@@ -26,6 +26,10 @@ if ($WatchSeconds -gt 0 -and $MaxSeconds -lt $WatchSeconds + 120) { $MaxSeconds 
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
+if ((Get-Process ZenithEngine -ErrorAction SilentlyContinue) -or
+    (Get-Service ZenithFirewallService -ErrorAction SilentlyContinue)) {
+    throw 'Use an isolated test PC without an installed Zenith service or active engine.'
+}
 $Build = Join-Path $Root 'build'
 $Result = Join-Path $Build 'live_test_result.txt'
 $Engine = Join-Path $Build 'ZenithEngine.exe'
