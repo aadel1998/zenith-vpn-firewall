@@ -16,8 +16,8 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Zenith Studio"
-            VALUE "FileDescription", "Zenith VPN Firewall & Split-Tunnel Studio"
+            VALUE "CompanyName", "Zenith VPN"
+            VALUE "FileDescription", "Zenith VPN"
             VALUE "FileVersion", "1.0.0.0"
             VALUE "ProductName", "Zenith VPN Firewall"
             VALUE "ProductVersion", "1.0.0.0"

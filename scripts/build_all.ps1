@@ -35,7 +35,10 @@ if ($LASTEXITCODE -ne 0) { throw "CMake build failed" }
 
 if (-not $SkipTests) {
     Write-Host "=== [3/4] Running C++ Unit & Integration Tests ==="
-    ctest --test-dir (Join-Path $Root "build") --output-on-failure
+    # ctest ships with CMake inside the VS toolchain, so run it from the vcvars environment
+    # (a plain PowerShell session usually has no ctest on PATH).
+    $TestCmd = "`"$Vcvars`" >nul && ctest --test-dir `"$Root\build`" --output-on-failure"
+    cmd /c $TestCmd
     if ($LASTEXITCODE -ne 0) { throw "ctest failed" }
     & (Join-Path $Root "build\zenith_live_tests.exe")
     if ($LASTEXITCODE -ne 0) { throw "zenith_live_tests failed" }

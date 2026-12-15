@@ -14,6 +14,8 @@
 
 #include <atomic>
 #include <deque>
+#include <future>
+#include <vector>
 #include <mutex>
 #include <string>
 
@@ -59,6 +61,7 @@ private:
     std::atomic<bool> ready_{false};
     std::atomic<bool> closing_{false};
 
+    std::vector<std::future<void>> workers_;
     std::mutex queue_mu_;
     std::deque<std::string> pending_js_msgs_;
 };

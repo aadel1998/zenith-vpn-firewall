@@ -106,14 +106,16 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    loadSnapshot();
+    let busy = true;
+    void loadSnapshot().finally(() => { busy = false; });
     const timer = setInterval(async () => {
-      if (!bridge.isWebView()) return;
-      if (!connectedRef.current) {
-        await loadSnapshot();
-        return;
-      }
+      if (busy || !bridge.isWebView()) return;
+      busy = true;
       try {
+        if (!connectedRef.current) {
+          await loadSnapshot();
+          return;
+        }
         const res = await bridge.getEvents(lastEventIdRef.current);
         setStatus(res.status);
         setConfig(res.config);
@@ -128,10 +130,20 @@ export function App() {
       } catch {
         connectedRef.current = false;
         setStatus((prev) => ({ ...prev, engine_connected: false }));
+      } finally {
+        busy = false;
       }
     }, 600);
     return () => clearInterval(timer);
   }, [loadSnapshot]);
+
+  const lockState = (rule: {enabled: boolean; target_adapter: {mode: string}}) => {
+    if (!rule.enabled || !config.settings.protection_enabled) return 'Off';
+    if (!status.engine_connected || !status.wfp_active || !status.divert_active || status.last_error)
+      return 'Protection unverified';
+    if (rule.target_adapter.mode !== 'PRIMARY_VPN') return 'Custom VPN · check connection';
+    return status.active_primary_vpn_up ? 'VPN connected · ' + status.active_primary_vpn_name : 'VPN offline';
+  };
 
   const handleLaunchEngine = async () => {
     setBannerError('');
@@ -219,20 +231,20 @@ export function App() {
           onRefreshAdapters={handleRefreshAdapters}
         />
 
-        {(!status.engine_connected || bannerError) && (
-          <div className="px-5 py-2 bg-amber-950/35 border-b border-amber-500/35 flex items-center justify-between gap-3 text-xs text-amber-200">
+        {(!status.engine_connected || bannerError || status.last_error) && (
+          <div role="alert" className="px-5 py-2 bg-amber-950/35 border-b border-amber-500/35 flex items-center justify-between gap-3 text-xs text-amber-200">
             <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span className="truncate">
-                {bannerError ||
-                  (bridge.isWebView() ? 'Kernel Engine Inactive' : 'Browser Preview Mode (No Kernel IPC)')}
+                {bannerError || (status.engine_connected && status.last_error && "Protection unverified. Check Leak Audit and reconnect your VPN.") ||
+                  (bridge.isWebView() ? 'Engine disconnected · protection unverified' : 'Preview only · protection is unavailable')}
               </span>
               <InfoTip
                 side="bottom"
                 text={
                   bridge.isWebView()
-                    ? 'ZenithEngine.exe needs Administrator elevation to enforce WFP Kill Switch and WinDivert routing.'
-                    : 'Open ZenithStudio.exe for live Windows adapter discovery and kernel firewall control.'
+                    ? 'Start the engine and accept the Windows prompt to apply your rules.'
+                    : 'Open ZenithVPN.exe for live Windows adapter discovery and kernel firewall control.'
                 }
               />
             </div>
@@ -262,6 +274,7 @@ export function App() {
 
           {activeTab === 'apps' && (
             <AppRulesView
+              lockState={lockState}
               rules={config.app_rules}
               adapters={adapters}
               onUpsertRule={handleUpsertAppRule}
@@ -271,6 +284,7 @@ export function App() {
 
           {activeTab === 'websites' && (
             <WebsiteRulesView
+              lockState={lockState}
               rules={config.website_rules}
               adapters={adapters}
               onUpsertRule={handleUpsertWebsiteRule}

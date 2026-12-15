@@ -60,6 +60,11 @@ ZenithConfig ConfigStore::load() {
         nlohmann::json j = nlohmann::json::parse(ifs);
         return j.get<ZenithConfig>();
     } catch (...) {
+        // Keep the unreadable file: the next save() would otherwise overwrite the user's rules
+        // with defaults and they would be lost for good.
+        ifs.close();
+        std::wstring backup = wpath + L".corrupt-" + std::to_wstring(GetTickCount64());
+        MoveFileExW(wpath.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING);
         return default_config();
     }
 }

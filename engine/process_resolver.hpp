@@ -9,6 +9,7 @@
 
 #include <windows.h>
 
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -44,7 +45,28 @@ public:
     // Clears stale cache entries.
     void prune_exited();
 
+    // Exe paths of the process's parent, grandparent, ... (closest first, at most 16).
+    // Results are cached per process instance, so a chain stays known even after a middle
+    // process (e.g. a short-lived cmd.exe) has exited.
+    std::vector<std::string> ancestor_exe_paths(uint32_t pid);
+
+    // Computes and caches the parent chain of every running process. Call it regularly so
+    // short-lived middle processes are recorded before they exit.
+    void refresh_all_ancestry();
+
 private:
+    struct AncestryEntry {
+        uint64_t create_time = 0;
+        std::vector<std::string> ancestors;
+        std::chrono::steady_clock::time_point checked_at{};
+    };
+
+    std::unordered_map<uint32_t, uint32_t> snapshot_parent_map();
+    std::vector<std::string> compute_ancestry(uint32_t pid, const std::unordered_map<uint32_t, uint32_t>& parents);
+
+    std::mutex ancestry_mu_;
+    std::unordered_map<uint32_t, AncestryEntry> ancestry_cache_;
+
     static std::optional<ProcessIdentity> query_pid_uncached(uint32_t pid);
 
     mutable std::mutex mu_;

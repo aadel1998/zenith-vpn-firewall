@@ -17,6 +17,7 @@ import type {
 interface PendingCall {
   resolve: (val: unknown) => void;
   reject: (err: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
 }
 
 declare global {
@@ -46,6 +47,7 @@ class ZenithBridge {
         const entry = this.pending.get(id);
         if (!entry) return;
         this.pending.delete(id);
+        clearTimeout(entry.timeout);
         if (msg.ok) {
           entry.resolve(msg.result);
         } else {
@@ -68,11 +70,22 @@ class ZenithBridge {
     }
     const id = `m_${this.seq++}`;
     return new Promise<T>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Zenith host request timed out: ${method}`));
+      }, 60_000);
       this.pending.set(id, {
         resolve: (v) => resolve(v as T),
         reject,
+        timeout,
       });
-      window.chrome!.webview!.postMessage({ id, type, method, params });
+      try {
+        window.chrome!.webview!.postMessage({ id, type, method, params });
+      } catch (e) {
+        clearTimeout(timeout);
+        this.pending.delete(id);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
     });
   }
 

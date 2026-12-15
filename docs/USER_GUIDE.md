@@ -2,7 +2,7 @@
 
 ## 1. Selecting Your Primary VPN
 
-1. Open `ZenithStudio.exe` and accept the Administrator UAC prompt.
+1. Open `ZenithVPN.exe` and accept the Administrator UAC prompt.
 2. In the top bar, open the **Primary VPN** dropdown (or click **Set Primary** on any card in **Overview -> System VPNs & Interfaces**).
 3. Zenith automatically labels discovered adapters by vendor:
    - Commercial VPNs: ExpressVPN, Windscribe, Hide.me, Hotspot Shield, Proton VPN, NordVPN, Mullvad, Surfshark, X-VPN

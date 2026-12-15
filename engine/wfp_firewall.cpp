@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <sstream>
 
 #include "adapter_inventory.hpp"
@@ -115,6 +116,9 @@ bool WfpFirewall::initialize(std::string& out_error) {
 
     FWPM_SESSION0 dyn_sess{};
     dyn_sess.flags = FWPM_SESSION_FLAG_DYNAMIC;
+    // Never wait forever for BFE's write lock: fail the call after 5 s instead of
+    // freezing the engine (and every new connection on the PC) behind it.
+    dyn_sess.txnWaitTimeoutInMSec = 5000;
     dyn_sess.displayData.name = const_cast<wchar_t*>(L"Zenith Dynamic Firewall Session");
     DWORD err = FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &dyn_sess, &dynamic_engine_);
     if (err != ERROR_SUCCESS) {
@@ -124,6 +128,7 @@ bool WfpFirewall::initialize(std::string& out_error) {
 
     FWPM_SESSION0 pers_sess{};
     pers_sess.flags = 0;
+    pers_sess.txnWaitTimeoutInMSec = 5000;
     pers_sess.displayData.name = const_cast<wchar_t*>(L"Zenith Persistent KillSwitch Session");
     err = FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &pers_sess, &persistent_engine_);
     if (err != ERROR_SUCCESS) {
@@ -199,30 +204,37 @@ void WfpFirewall::clear_session_filters(HANDLE engine, std::vector<uint64_t>& id
 bool WfpFirewall::purge_all_zenith_filters(std::string& out_error) {
     if (!persistent_engine_) return true;
 
-    FWPM_FILTER_ENUM_TEMPLATE0 tmpl{};
-    tmpl.providerKey = const_cast<GUID*>(&kProviderGuid);
-    tmpl.enumType = FWP_FILTER_ENUM_OVERLAPPING;
-    tmpl.actionMask = 0xFFFFFFFFu;
+    // Delete the filters we know about first.
+    clear_session_filters(persistent_engine_, persistent_filter_ids_);
 
+    // Then sweep for leftovers (an earlier crash, or a run whose ID list is gone). The old code
+    // used an enum template with providerKey + FWP_FILTER_ENUM_OVERLAPPING and no layer, which
+    // returned nothing, so filters survived a clean shutdown and kept apps blocked until reboot.
+    // Enumerate everything and match our provider ourselves; delete only after enumerating.
     HANDLE enum_handle = nullptr;
-    DWORD err = FwpmFilterCreateEnumHandle0(persistent_engine_, &tmpl, &enum_handle);
+    DWORD err = FwpmFilterCreateEnumHandle0(persistent_engine_, nullptr, &enum_handle);
     if (err != ERROR_SUCCESS) {
         out_error = format_wfp_error(err, "FwpmFilterCreateEnumHandle0");
         return false;
     }
 
+    std::vector<UINT64> ours;
     FWPM_FILTER0** filters = nullptr;
     UINT32 num_entries = 0;
-    while (FwpmFilterEnum0(persistent_engine_, enum_handle, 128, &filters, &num_entries) == ERROR_SUCCESS && num_entries > 0) {
+    while (FwpmFilterEnum0(persistent_engine_, enum_handle, 256, &filters, &num_entries) == ERROR_SUCCESS && num_entries > 0) {
         for (UINT32 i = 0; i < num_entries; ++i) {
             if (filters[i] && filters[i]->providerKey && IsEqualGUID(*filters[i]->providerKey, kProviderGuid)) {
-                FwpmFilterDeleteById0(persistent_engine_, filters[i]->filterId);
+                ours.push_back(filters[i]->filterId);
             }
         }
         FwpmFreeMemory0(reinterpret_cast<void**>(&filters));
         filters = nullptr;
     }
     FwpmFilterDestroyEnumHandle0(persistent_engine_, enum_handle);
+
+    for (UINT64 id : ours) {
+        FwpmFilterDeleteById0(persistent_engine_, id);
+    }
     persistent_filter_ids_.clear();
     dynamic_filter_ids_.clear();
     return true;
@@ -281,44 +293,57 @@ bool WfpFirewall::add_app_block_filters(
     lo_cond[1].conditionValue.type = FWP_V4_ADDR_MASK;
     lo_cond[1].conditionValue.v4AddrMask = &lo_v4;
 
-    add_single_filter(engine, out_ids, FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_PERMIT,
-                      label + L" [Loopback Permit V4]", permit_w, persistent, lo_cond, 2);
-
-    if (allow_lan) {
-        for (const auto& sub : kLanSubnetsV4) {
-            FWP_V4_ADDR_AND_MASK lan_sub = {sub.addr, sub.mask};
-            FWPM_FILTER_CONDITION0 lan_cond[2]{};
-            lan_cond[0] = lo_cond[0];
-            lan_cond[1].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
-            lan_cond[1].matchType = FWP_MATCH_EQUAL;
-            lan_cond[1].conditionValue.type = FWP_V4_ADDR_MASK;
-            lan_cond[1].conditionValue.v4AddrMask = &lan_sub;
-
-            add_single_filter(engine, out_ids, FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_PERMIT,
-                              label + L" [LAN Permit V4]", permit_w, persistent, lan_cond, 2);
-        }
-    }
-
-    // 2. Block all remaining IPv4 for this App
     FWPM_FILTER_CONDITION0 blk_cond[1]{};
     blk_cond[0] = lo_cond[0];
-    add_single_filter(engine, out_ids, FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_BLOCK,
-                      label + L" [Block V4]", weight, persistent, blk_cond, 1);
 
-    // 3. IPv6: allow ::1, block external IPv6 if requested
-    if (block_ipv6) {
-        FWP_V6_ADDR_AND_MASK lo_v6 = kLoopbackV6;
-        FWPM_FILTER_CONDITION0 lo6_cond[2]{};
-        lo6_cond[0] = lo_cond[0];
-        lo6_cond[1].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
-        lo6_cond[1].matchType = FWP_MATCH_EQUAL;
-        lo6_cond[1].conditionValue.type = FWP_V6_ADDR_MASK;
-        lo6_cond[1].conditionValue.v6AddrMask = &lo_v6;
+    FWP_V6_ADDR_AND_MASK lo_v6 = kLoopbackV6;
+    FWPM_FILTER_CONDITION0 lo6_cond[2]{};
+    lo6_cond[0] = lo_cond[0];
+    lo6_cond[1].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+    lo6_cond[1].matchType = FWP_MATCH_EQUAL;
+    lo6_cond[1].conditionValue.type = FWP_V6_ADDR_MASK;
+    lo6_cond[1].conditionValue.v6AddrMask = &lo_v6;
 
-        add_single_filter(engine, out_ids, FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWP_ACTION_PERMIT,
-                          label + L" [Loopback Permit V6]", permit_w, persistent, lo6_cond, 2);
-        add_single_filter(engine, out_ids, FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWP_ACTION_BLOCK,
-                          label + L" [Block V6 Leak]", weight, persistent, blk_cond, 1);
+    // Outbound connects AND inbound accepts: without the RECV_ACCEPT layer a listening app
+    // (torrent client, game server) still accepts peers over Wi-Fi while its VPN is down.
+    struct LayerPair { const GUID* v4; const GUID* v6; const wchar_t* tag; };
+    const LayerPair layers[] = {
+        {&FWPM_LAYER_ALE_AUTH_CONNECT_V4, &FWPM_LAYER_ALE_AUTH_CONNECT_V6, L""},
+        {&FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, &FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, L" In"},
+    };
+
+    for (const auto& lp : layers) {
+        const std::wstring tag = lp.tag;
+
+        if (!add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_PERMIT,
+                          label + L" [Loopback Permit V4" + tag + L"]", permit_w, persistent, lo_cond, 2)) return false;
+
+        if (allow_lan) {
+            for (const auto& sub : kLanSubnetsV4) {
+                FWP_V4_ADDR_AND_MASK lan_sub = {sub.addr, sub.mask};
+                FWPM_FILTER_CONDITION0 lan_cond[2]{};
+                lan_cond[0] = lo_cond[0];
+                lan_cond[1].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+                lan_cond[1].matchType = FWP_MATCH_EQUAL;
+                lan_cond[1].conditionValue.type = FWP_V4_ADDR_MASK;
+                lan_cond[1].conditionValue.v4AddrMask = &lan_sub;
+
+                if (!add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_PERMIT,
+                                  label + L" [LAN Permit V4" + tag + L"]", permit_w, persistent, lan_cond, 2)) return false;
+            }
+        }
+
+        // 2. Block all remaining IPv4 for this App
+        if (!add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_BLOCK,
+                          label + L" [Block V4" + tag + L"]", weight, persistent, blk_cond, 1)) return false;
+
+        // 3. IPv6: allow ::1, block external IPv6 if requested
+        if (block_ipv6) {
+            if (!add_single_filter(engine, out_ids, *lp.v6, FWP_ACTION_PERMIT,
+                              label + L" [Loopback Permit V6" + tag + L"]", permit_w, persistent, lo6_cond, 2)) return false;
+            if (!add_single_filter(engine, out_ids, *lp.v6, FWP_ACTION_BLOCK,
+                              label + L" [Block V6 Leak" + tag + L"]", weight, persistent, blk_cond, 1)) return false;
+        }
     }
 
     return true;
@@ -350,25 +375,36 @@ bool WfpFirewall::add_app_interface_permit_filters(
     cond[1].conditionValue.type = FWP_UINT64;
     cond[1].conditionValue.uint64 = &luid_val;
 
-    add_single_filter(engine, out_ids, FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_PERMIT,
-                      label + L" [VPN Interface Lock V4]", weight, false, cond, 2);
+    // Same interface lock for outbound connects and inbound accepts (see add_app_block_filters).
+    struct LayerPair { const GUID* v4; const GUID* v6; const wchar_t* tag; };
+    const LayerPair layers[] = {
+        {&FWPM_LAYER_ALE_AUTH_CONNECT_V4, &FWPM_LAYER_ALE_AUTH_CONNECT_V6, L""},
+        {&FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, &FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, L" In"},
+    };
 
-    if (permit_ipv6) {
-        add_single_filter(engine, out_ids, FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWP_ACTION_PERMIT,
-                          label + L" [VPN Interface Lock V6]", weight, false, cond, 2);
-    }
+    for (const auto& lp : layers) {
+        const std::wstring tag = lp.tag;
 
-    if (allow_lan) {
-        for (const auto& sub : kLanSubnetsV4) {
-            FWP_V4_ADDR_AND_MASK lan_sub = {sub.addr, sub.mask};
-            FWPM_FILTER_CONDITION0 lan_cond[2]{};
-            lan_cond[0] = cond[0];
-            lan_cond[1].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
-            lan_cond[1].matchType = FWP_MATCH_EQUAL;
-            lan_cond[1].conditionValue.type = FWP_V4_ADDR_MASK;
-            lan_cond[1].conditionValue.v4AddrMask = &lan_sub;
-            add_single_filter(engine, out_ids, FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_PERMIT,
-                              label + L" [LAN Permit]", weight, false, lan_cond, 2);
+        add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_PERMIT,
+                          label + L" [VPN Interface Lock V4" + tag + L"]", weight, false, cond, 2);
+
+        if (permit_ipv6) {
+            add_single_filter(engine, out_ids, *lp.v6, FWP_ACTION_PERMIT,
+                              label + L" [VPN Interface Lock V6" + tag + L"]", weight, false, cond, 2);
+        }
+
+        if (allow_lan) {
+            for (const auto& sub : kLanSubnetsV4) {
+                FWP_V4_ADDR_AND_MASK lan_sub = {sub.addr, sub.mask};
+                FWPM_FILTER_CONDITION0 lan_cond[2]{};
+                lan_cond[0] = cond[0];
+                lan_cond[1].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+                lan_cond[1].matchType = FWP_MATCH_EQUAL;
+                lan_cond[1].conditionValue.type = FWP_V4_ADDR_MASK;
+                lan_cond[1].conditionValue.v4AddrMask = &lan_sub;
+                add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_PERMIT,
+                                  label + L" [LAN Permit" + tag + L"]", weight, false, lan_cond, 2);
+            }
         }
     }
     return true;
@@ -525,17 +561,44 @@ bool WfpFirewall::sync_rules(
         return false;
     }
 
+    // A WFP transaction takes BFE's write lock for its session. Writing through the OTHER session
+    // while it is open waits on that lock: the old code added dynamic-session filters inside the
+    // persistent-session transaction, so as soon as a VPN was up (the only time dynamic permits
+    // exist) the engine froze, and with it every new connection on the PC.
+    // So: persistent filters in one transaction, then dynamic filters in their own transaction.
+    // Dynamic work is queued here and replayed after the persistent commit.
+    std::vector<std::function<void()>> dynamic_ops;
+
     DWORD tx_err = FwpmTransactionBegin0(persistent_engine_, 0);
     if (tx_err != ERROR_SUCCESS) {
-        out_error = format_wfp_error(tx_err, "FwpmTransactionBegin0");
+        out_error = format_wfp_error(tx_err, "FwpmTransactionBegin0(persistent)");
         return false;
     }
 
-    clear_session_filters(dynamic_engine_, dynamic_filter_ids_);
+    auto old_blocks = persistent_filter_ids_;
+    auto old_permits = dynamic_filter_ids_;
+    auto abort_blocks = [&]() {
+        FwpmTransactionAbort0(persistent_engine_);
+        persistent_filter_ids_.swap(old_blocks);
+        out_error = "Could not install all app blocks. Previous policy retained.";
+        return false;
+    };
     clear_session_filters(persistent_engine_, persistent_filter_ids_);
 
     if (!config.settings.protection_enabled) {
-        FwpmTransactionCommit0(persistent_engine_);
+        if (FwpmTransactionCommit0(persistent_engine_) != ERROR_SUCCESS) return abort_blocks();
+        tx_err = FwpmTransactionBegin0(dynamic_engine_, 0);
+        if (tx_err != ERROR_SUCCESS) {
+            out_error = format_wfp_error(tx_err, "Pause dynamic filters");
+            return false;
+        }
+        clear_session_filters(dynamic_engine_, dynamic_filter_ids_);
+        tx_err = FwpmTransactionCommit0(dynamic_engine_);
+        if (tx_err != ERROR_SUCCESS) {
+            dynamic_filter_ids_.swap(old_permits);
+            out_error = format_wfp_error(tx_err, "Commit paused filters");
+            return false;
+        }
         return true;
     }
 
@@ -556,6 +619,29 @@ bool WfpFirewall::sync_rules(
             }
         }
 
+        // Whole-folder rules: lock every .exe in the folder up front, not only those running now.
+        // Electron apps (VS Code forks, Antigravity, Discord) start helper .exe files later;
+        // this way they are blocked from the first packet, and also if the engine crashes.
+        if (rule.match_type == AppMatchType::FOLDER_TREE) {
+            std::string root = util::expand_portable_path(rule.pattern);
+            while (!root.empty() && (root.back() == '*' || root.back() == '\\' || root.back() == '/')) root.pop_back();
+            std::error_code ec;
+            const std::filesystem::path root_path = util::utf8_to_wide(root);
+            if (!root.empty() && std::filesystem::is_directory(root_path, ec)) {
+                size_t found = 0;
+                auto it = std::filesystem::recursive_directory_iterator(
+                    root_path, std::filesystem::directory_options::skip_permission_denied, ec);
+                for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+                    if (it.depth() > 8) { it.disable_recursion_pending(); continue; }
+                    if (it->is_symlink(ec)) { it.disable_recursion_pending(); continue; }
+                    if (!it->is_regular_file(ec)) continue;
+                    if (util::to_lower_ascii(util::wide_to_utf8(it->path().extension().wstring())) != ".exe") continue;
+                    candidate_paths.push_back(util::wide_to_utf8(it->path().wstring()));
+                    if (++found >= 300) break;
+                }
+            }
+        }
+
         // Also include any live-discovered running executables matching this rule (e.g. FOLDER_TREE / PROCESS_NAME)
         for (const auto& dyn_exe : dynamic_matched_exes) {
             if (RuleEngine::is_protected_vpn_infrastructure(dyn_exe, "")) continue;
@@ -568,9 +654,19 @@ bool WfpFirewall::sync_rules(
             } else if (rule.match_type == AppMatchType::FOLDER_TREE) {
                 std::string pref = util::to_lower_ascii(util::expand_portable_path(rule.pattern));
                 while (!pref.empty() && (pref.back() == '*' || pref.back() == '\\')) pref.pop_back();
-                match = !pref.empty() && exe_lower.rfind(pref, 0) == 0;
+                match = RuleEngine::in_folder(exe_lower, pref);
             }
             if (match) candidate_paths.push_back(dyn_exe);
+        }
+
+        // Same exe found twice (on disk and running) needs its filters only once.
+        {
+            std::set<std::string> seen;
+            std::vector<std::string> unique;
+            for (auto& p : candidate_paths) {
+                if (seen.insert(util::to_lower_ascii(p)).second) unique.push_back(std::move(p));
+            }
+            candidate_paths.swap(unique);
         }
 
         for (const auto& exe : candidate_paths) {
@@ -579,8 +675,8 @@ bool WfpFirewall::sync_rules(
 
             if (rule.action == RuleAction::BLOCK || rule.action == RuleAction::BLOCK_WAN) {
                 bool allow_lan = (rule.action == RuleAction::BLOCK_WAN) && rule.allow_lan;
-                add_app_block_filters(persistent_engine_, persistent_filter_ids_, wexe, wlabel,
-                                      allow_lan, true, 12, use_persistent_fallback);
+                if (!add_app_block_filters(persistent_engine_, persistent_filter_ids_, wexe, wlabel,
+                                      allow_lan, true, 12, use_persistent_fallback)) return abort_blocks();
                 continue;
             }
 
@@ -592,25 +688,53 @@ bool WfpFirewall::sync_rules(
                 // Persistent weight-3 BLOCK sits in the same sublayer.
                 // When VPN is UP, dynamic weight-10 PERMIT overrides weight-3 BLOCK.
                 // If VPN disconnects OR ZenithEngine crashes, weight-3 BLOCK immediately takes over!
-                add_app_block_filters(persistent_engine_, persistent_filter_ids_, wexe, wlabel + L" [FailClosed]",
-                                      rule.allow_lan, rule.block_ipv6_leak, 3, use_persistent_fallback);
+                // IPv6 is always part of the fail-closed block. Passing block_ipv6_leak here left
+                // IPv6 wide open over Wi-Fi when the VPN dropped and the user had turned that option off.
+                // The dynamic permit below re-opens IPv6 on the VPN interface only, when allowed.
+                if (!add_app_block_filters(persistent_engine_, persistent_filter_ids_, wexe, wlabel + L" [FailClosed]",
+                                      rule.allow_lan, true, 3, use_persistent_fallback)) return abort_blocks();
 
                 if (vpn_up) {
+                    const uint64_t luid = target->luid;
+                    const bool allow_lan = rule.allow_lan;
+                    const bool permit_v6 = !rule.block_ipv6_leak || target->has_ipv6;
                     if (target->is_default_route || !divert_steering_active) {
                         // Fast-path native LUID lock: app may ONLY transmit through target->luid!
-                        add_app_interface_permit_filters(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel,
-                                                         target->luid, rule.allow_lan,
-                                                         !rule.block_ipv6_leak || target->has_ipv6, 10);
+                        dynamic_ops.push_back([this, wexe, wlabel, luid, allow_lan, permit_v6]() {
+                            add_app_interface_permit_filters(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel,
+                                                             luid, allow_lan, permit_v6, 10);
+                        });
                     } else {
                         // Cross-interface WinDivert steering active: permit at ALE so WinDivert intercepts at IPPACKET
                         // and redirects via Loopback NAT -> IP_UNICAST_IF socket bound to target VPN.
-                        add_app_any_permit_filter(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel,
-                                                  !rule.block_ipv6_leak || target->has_ipv6, 10);
+                        // Inbound is not steered, so it must stay locked to the VPN interface.
+                        dynamic_ops.push_back([this, wexe, wlabel, luid, allow_lan, permit_v6]() {
+                            add_app_any_permit_filter(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel, permit_v6, 10);
+                            add_app_interface_permit_filters(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel,
+                                                             luid, allow_lan, permit_v6, 10);
+                        });
                     }
                 }
             }
         }
     }
+
+    // Persistent half done: commit it before touching the dynamic session.
+    DWORD commit_err = FwpmTransactionCommit0(persistent_engine_);
+    if (commit_err != ERROR_SUCCESS) {
+        FwpmTransactionAbort0(persistent_engine_);
+        persistent_filter_ids_.swap(old_blocks);
+        out_error = format_wfp_error(commit_err, "FwpmTransactionCommit0(persistent)");
+        return false;
+    }
+
+    tx_err = FwpmTransactionBegin0(dynamic_engine_, 0);
+    if (tx_err != ERROR_SUCCESS) {
+        out_error = format_wfp_error(tx_err, "FwpmTransactionBegin0(dynamic)");
+        return false;
+    }
+    clear_session_filters(dynamic_engine_, dynamic_filter_ids_);
+    for (auto& op : dynamic_ops) op();
 
     // 2. Apply IP-level blocks for WebsiteRules whose target VPN is currently OFFLINE (or explicit BLOCK)
     for (const auto& [rule_id, ips] : blocked_domain_ips_v4) {
@@ -629,12 +753,25 @@ bool WfpFirewall::sync_rules(
                                        config.settings.allow_lan_globally,
                                        config.settings.block_ipv6_globally_on_vpn,
                                        divert_steering_active);
+
+        // The default block above also caught the VPN clients themselves, so once the VPN dropped
+        // it could never reconnect. Let running VPN client processes (trusted install folders only)
+        // reach their servers on any interface.
+        std::set<std::string> permitted_vpn_exes;
+        for (const auto& dyn_exe : dynamic_matched_exes) {
+            if (!RuleEngine::is_protected_vpn_infrastructure(dyn_exe, "")) continue;
+            if (!permitted_vpn_exes.insert(util::to_lower_ascii(dyn_exe)).second) continue;
+            add_app_any_permit_filter(dynamic_engine_, dynamic_filter_ids_, util::utf8_to_wide(dyn_exe),
+                                      L"Zenith Global KillSwitch [VPN Client " + util::utf8_to_wide(util::basename_lower(dyn_exe)) + L"]",
+                                      true, 9);
+        }
     }
 
-    DWORD commit_err = FwpmTransactionCommit0(persistent_engine_);
+    commit_err = FwpmTransactionCommit0(dynamic_engine_);
     if (commit_err != ERROR_SUCCESS) {
-        FwpmTransactionAbort0(persistent_engine_);
-        out_error = format_wfp_error(commit_err, "FwpmTransactionCommit0");
+        FwpmTransactionAbort0(dynamic_engine_);
+        dynamic_filter_ids_.swap(old_permits);
+        out_error = format_wfp_error(commit_err, "FwpmTransactionCommit0(dynamic)");
         return false;
     }
 
@@ -688,13 +825,9 @@ std::vector<WfpFirewall::FilterAuditEntry> WfpFirewall::audit_active_filters() c
     std::vector<FilterAuditEntry> entries;
     if (!persistent_engine_) return entries;
 
-    FWPM_FILTER_ENUM_TEMPLATE0 tmpl{};
-    tmpl.providerKey = const_cast<GUID*>(&kProviderGuid);
-    tmpl.enumType = FWP_FILTER_ENUM_OVERLAPPING;
-    tmpl.actionMask = 0xFFFFFFFFu;
-
+    // No template: the provider+OVERLAPPING template returned nothing (see purge_all_zenith_filters).
     HANDLE enum_handle = nullptr;
-    if (FwpmFilterCreateEnumHandle0(persistent_engine_, &tmpl, &enum_handle) != ERROR_SUCCESS) {
+    if (FwpmFilterCreateEnumHandle0(persistent_engine_, nullptr, &enum_handle) != ERROR_SUCCESS) {
         return entries;
     }
 

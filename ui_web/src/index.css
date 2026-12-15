@@ -28,3 +28,20 @@
   font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
+
+:focus-visible { outline: 2px solid #22d3ee !important; outline-offset: 3px; }
+
+@media (prefers-color-scheme: light) {
+  html, body, #root, #root > div { background: #f1f5f9; color: #172554; }
+  #root :is([class*="bg-slate-9"], [class*="bg-slate-8"], [class*="bg-[#0"], [class*="bg-gradient-to-"]) {
+    background: white;
+    border-color: #cbd5e1;
+  }
+  #root :is(.text-white, [class*="text-slate-"]) { color: #334155; }
+  #root :is([class*="text-cyan-"], [class*="text-blue-"]) { color: #075985; }
+  #root [class*="text-emerald-"] { color: #065f46; }
+  #root [class*="text-amber-"] { color: #854d0e; }
+  #root [class*="text-rose-"] { color: #9f1239; }
+  #root :is(button, select, input) { color: #172554; }
+  #root button:hover { background: #cffafe; color: #164e63; }
+}

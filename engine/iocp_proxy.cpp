@@ -136,6 +136,12 @@ void TransparentTcpProxy::stop() {
     for (auto& st : snapshot) {
         st->close_both(true);
     }
+
+    // handle_client runs on detached threads that use `this`; closing the sockets above makes them
+    // return, so wait (bounded) for them before the owner destroys this object.
+    for (int i = 0; i < 50 && active_conns_.load() > 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
 }
 
 uint32_t TransparentTcpProxy::abort_connections_for_interface(uint32_t if_index) {
@@ -259,7 +265,7 @@ void TransparentTcpProxy::handle_client(SOCKET client_sock, uint16_t peer_port_h
     }
 
     RuleEvaluation ev = rule_engine_.evaluate(
-        meta.exe_path, meta.process_name, meta.orig_dst_ip_net, dst_port_host, effective_host);
+        meta.exe_path, meta.process_name, meta.orig_dst_ip_net, dst_port_host, effective_host, meta.pid);
 
     FlowEvent flow_ev;
     flow_ev.timestamp_ms = now_ms();

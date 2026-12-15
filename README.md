@@ -1,111 +1,58 @@
 # Zenith VPN Firewall
 
-**A portable, kernel-enforced per-application and per-website VPN router & fail-closed firewall for Windows 10/11 (x64).**
+Choose the VPN that an app or website should use on Windows.<br>
+Lock an app and the programs it starts, including terminals and tools.<br>
+If the VPN drops, Zenith aims to block those connections while leaving other apps online.
 
-Zenith lets you pick **any VPN or network adapter installed on your Windows system**—including ExpressVPN, Windscribe, Hide.me, Hotspot Shield, Tailscale, WireGuard, OpenVPN, WireSock, X-VPN, Windows built-in IKEv2/SSTP/L2TP VPNs, Mobile Hotspots, or USB Tethers—and enforce exactly which applications and websites use which connection, with **zero internet leaks if the VPN drops**.
+**1.0.0 candidate.** ExpressVPN drop and recovery were observed on one Windows 11 computer. [See the test results and limits](docs/RELEASE_REVIEW.md). Verify with a non-sensitive app before relying on a rule.
 
----
+![First run in browser preview](docs/after-dark.png)
 
-## Key Features
+## Quick start
 
-- **Universal VPN & Adapter Discovery**: Automatically detects active and offline VPN clients, Windows RAS profiles, Mobile Hotspots/RNDIS tethers, and physical Wi-Fi/Ethernet NICs while filtering out NDIS LightWeight Filter (`-0000`) shims.
-- **Per-Application Firewall & Multi-VPN Split-Tunneling**:
-  - `VPN_ONLY` (**Strict Kill Switch**): Locks the application exclusively to the selected VPN interface. If that VPN is offline or disconnects, traffic is blocked immediately at the kernel level—zero fallback to Wi-Fi/Ethernet.
-  - `DIRECT_ONLY`: Bypasses active system VPNs via your physical WAN adapter.
-  - `BLOCK_WAN` / `BLOCK` / `ALLOW` / `PROMPT` (interactive Ask popup).
-  - Bind different applications to **different VPNs simultaneously** (or bind to `Primary VPN` controlled from the top bar).
-- **Per-Website & CIDR Routing with DNS/SNI Lock**:
-  - Intercepts outbound DNS (`UDP/53`) queries, synthesizing `REFUSED` when a protected domain's VPN is offline or forwarding queries exclusively inside the target VPN tunnel (`IP_UNICAST_IF`).
-  - Inspects TLS `ClientHello` SNI and HTTP `Host:` headers so shared CDN IPs (Cloudflare, AWS, Akamai) route accurately per website.
-  - Optional IPv6 leak guard, DoH/DoT bypass guard, and QUIC (`UDP/443`) fallback guard.
-- **Portable Across Any Windows 10/11 x64 Computer**:
-  - Compiles statically (`/MT` CRT + `WebView2LoaderStatic.lib`) with **zero** VC++ Redistributable, `.NET`, Python, or Node.js runtime requirements on target machines.
-  - Compatible with **Secure Boot ON** (uses built-in Windows Filtering Platform + official Authenticode-signed `WinDivert64.sys`).
-  - Stores rules portably in `data/config.json` using environment variables (`%LOCALAPPDATA%`, `%PROGRAMFILES%`, `%USERPROFILE%`) and vendor/description adapter matchers.
-  - Includes optional one-click **Background Windows Service** (`ZenithFirewallService`) mode inside Settings.
+1. On Windows 10 or 11 x64, download the portable ZIP and compare its published SHA-256 with `Get-FileHash .\ZenithVPN-Portable-win64.zip`. Extract all files to a trusted local folder. Keep the DLL and driver alongside the programs. Install the Microsoft Edge WebView2 Runtime if missing.
+2. Open ZenithVPN.exe. The engine requests elevation to configure the firewall. Zenith's executables are unsigned, so SmartScreen may show an unknown publisher warning. Check your download source and checksum before deciding whether to continue.
+3. Connect your VPN, then select **Primary VPN**. Leave **Global Lock** off for per-app protection.
+4. Open **Applications → Lock an app**. Search, select apps and confirm. Whole-folder matching covers helpers in the installation directory. Child matching follows programs started elsewhere. Review shared folders before saving.
+5. For sites, open **Websites & IPs** and enter domains or address ranges. Test the public IP from the actual locked app with the VPN connected, disconnected and restored. Compare with an unlocked app.
 
----
+## VPN compatibility
 
-## System Architecture
+Zenith uses an existing Windows network adapter. It does not provide a VPN subscription. Candidates include ExpressVPN, Hide.me, Windscribe, WireGuard, OpenVPN, Windows VPNs and Tailscale with an exit node. Select the adapter manually if automatic detection is ambiguous. A mesh connection alone does not establish internet routing. Provider versions and split-tunnel modes vary.
 
-```mermaid
-flowchart TD
-    UI["ZenithStudio.exe (Un-elevated Win32 + Edge WebView2 React UI)"] <-->|"Length-Prefixed JSON-RPC over Named Pipe"| Core["ZenithEngine.exe (Elevated LocalSystem / Admin Engine)"]
+## How it works and where it can fall short
 
-    subgraph Kernel["Windows 10/11 Kernel & Network Stack"]
-        WFP["Windows Filtering Platform (Fwpuclnt.dll / BFE)"]
-        WD["Signed WinDivert 2.2.2 (SOCKET + NETWORK)"]
-        Adapters["ExpressVPN · Windscribe · Hide.me · Hotspot · Tailscale · WireGuard · Wi-Fi"]
-    end
+Windows Filtering Platform applies executable blocks and temporary VPN permissions. WinDivert supports packet steering, child matching and website inspection. See [architecture](docs/ARCHITECTURE.md).
 
-    Core -->|"Persistent Fail-Closed Block + Dynamic Session Permit"| WFP
-    Core -->|"Socket PID Tracking + Loopback NAT + DNS/SNI"| WD
-    Core -->|"IP_UNICAST_IF + bind(adapter_ip) Sockets"| Adapters
-```
+- An adapter marked connected does not prove which public IP a specific app uses.
+- Child locking requires a functioning engine and WinDivert. Process discovery can lag. Folder pre-scanning has depth and file-count limits.
+- Windows shares its DNS cache. Encrypted lookups, hidden hostnames and shared addresses can prevent reliable site matching. Lock the whole application for sensitive work.
+- Local network access can be allowed separately. Review that setting if a local proxy can reach the internet.
+- Service mode uses a shared policy on this computer. Keep the service installation in a folder only trusted administrators can modify.
 
-Read the full deep dive in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+## FAQ
 
----
+**Will rules survive a restart?** Portable mode uses data/config.json and ends on a clean exit. In Settings, choose Keep protection on after restart and install the service for persistent app blocks. Service rules live in %ProgramData%\ZenithStudio.
 
-## Quick Start (Portable Distribution)
+**Why is my app offline?** Check the selected VPN, engine status and rule target. Check Leak Audit before changing a rule. A disconnected or mismatched adapter can leave the app blocked.
 
-1. Download or build the portable release (`dist/ZenithStudio-Portable-win64.zip`).
-2. Extract anywhere on any Windows 10/11 (x64) PC (Desktop, USB drive, etc.).
-3. Run `ZenithStudio.exe` and accept the **Administrator (UAC)** prompt so `ZenithEngine.exe` can manage Windows WFP filters and load `WinDivert64.sys`.
-4. Select your **Primary VPN**, then add Applications or Websites with **VPN Only (Strict Kill Switch)**.
+**How do I uninstall?** Export rules first. In Settings choose **Uninstall Service** before moving or deleting the installation. Confirm removal, exit Zenith from the tray, and check connectivity. If removal fails, retain the installation for recovery. Back up any local data before removing files.
 
-See [docs/USER_GUIDE.md](docs/USER_GUIDE.md) and [docs/PORTABILITY_AND_DEPLOYMENT.md](docs/PORTABILITY_AND_DEPLOYMENT.md).
+## Build from source
 
----
-
-## Building From Source
-
-### Prerequisites (Build Machine Only)
-- Windows 10/11 x64
-- Visual Studio 2022 / Build Tools 2022 (MSVC C++20 x64 + Windows 10/11 SDK)
-- CMake 3.24+ & Ninja
-- Node.js 18+ & npm
-
-### Build, Test & Package
+Use Windows x64, Visual Studio 2022 Build Tools with Desktop C++, Windows SDK, Ninja, CMake 3.24+ and Node.js 22+. From an x64 Native Tools shell with PowerShell:
 
 ```powershell
-# 1. Fetch & verify third-party SDKs (WinDivert 2.2.2, WebView2 SDK, nlohmann/json, doctest)
-powershell -ExecutionPolicy Bypass -File .\scripts\fetch_deps.ps1
-
-# 2. Build frontend, C++20 binaries, run tests, and package portable ZIP
-powershell -ExecutionPolicy Bypass -File .\scripts\build_all.ps1
+./scripts/fetch_deps.ps1
+npm ci --prefix ui_web
+npm --prefix ui_web run build
+node ui_web/test-bridge.mjs
+node ui_web/test-poll.mjs
+./tests/test_vpn_monitor.ps1
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j 2
+./build/zenith_unit_tests.exe
+./scripts/package_portable.ps1
 ```
 
-Outputs are generated in:
-- `dist\ZenithStudio-Portable-win64\`
-- `dist\ZenithStudio-Portable-win64.zip`
-
----
-
-## Testing
-
-- **Unit Tests** (`build\zenith_unit_tests.exe` / `ctest`):
-  - Portable path normalization, rule precedence, Kill Switch offline blocking, multi-VPN separation, protected VPN infrastructure exemptions, DNS wire parsing & `REFUSED` synthesis, TLS `ClientHello` SNI & HTTP `Host` parsing, CIDR matching, and adapter vendor classification.
-- **Live Integration Tests** (`build\zenith_live_tests.exe`):
-  - Non-elevated: verifies `RouteManager::get_best_if_v4`, `ProcessResolver`, and `IP_UNICAST_IF` socket binding.
-  - Elevated (run from Administrator terminal): verifies live `WfpFirewall` BFE sublayer/filter lifecycle and `WinDivert64.sys` driver loading.
-
----
-
-## Repository Layout
-
-| Path | Purpose |
-| --- | --- |
-| `shared/` | Shared IPC JSON-RPC protocol, portable rule models, and Win32 UTF-8/path helpers |
-| `engine/` | C++20 privileged core (`ZenithEngine.exe`): WFP, WinDivert, IOCP proxy, DNS/SNI, adapter discovery |
-| `ui_host/` | Un-elevated Win32 + WebView2 desktop shell (`ZenithStudio.exe`), WIC icon extractor, tray & pipe client |
-| `ui_web/` | React 19 + TypeScript + Tailwind CSS frontend UI |
-| `tests/` | `doctest` unit & live integration tests |
-| `scripts/` | Dependency downloader, build orchestrator, icon generator, portable packager |
-| `docs/` | Detailed architecture, user guide, and portability documentation |
-
----
-
-## License
-
-Licensed under the [MIT License](LICENSE). See `LICENSE` for third-party component notices.
+Use the new ZIP in dist. Packaging preserves any existing installation. See [Contributing](CONTRIBUTING.md), [security reporting](SECURITY.md), [changes](CHANGELOG.md) and [third-party notices](THIRD_PARTY_NOTICES.md). Zenith code is [MIT licensed](LICENSE).

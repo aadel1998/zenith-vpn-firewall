@@ -192,3 +192,181 @@ TEST_CASE("Folder tree and wildcard matching") {
     auto ev_other = eng.evaluate("C:\\Program Files (x86)\\SteamOther\\app.exe", "app.exe", ip_net("1.1.1.1"), 443);
     CHECK(ev_other.action == RuleAction::ALLOW);
 }
+
+TEST_CASE("Kernel and packet folder matches require a directory boundary") {
+    CHECK(RuleEngine::in_folder("c:\\ide\\bin\\helper.exe", "c:\\ide"));
+    CHECK_FALSE(RuleEngine::in_folder("c:\\ide-backup\\app.exe", "c:\\ide"));
+    CHECK_FALSE(RuleEngine::in_folder("c:\\ide.exe", ""));
+}
+
+TEST_CASE("Renamed programs outside install folders are not treated as VPN clients") {
+    RuleEngine eng;
+    ZenithConfig cfg;
+    cfg.settings.protection_enabled = true;
+    cfg.settings.global_kill_switch = true;
+    eng.update_config(cfg);
+    eng.update_adapters({});
+
+    std::string user_dir = util::get_env_utf8(L"LOCALAPPDATA");
+    REQUIRE(!user_dir.empty());
+
+    // A program renamed to a VPN client name in a user-writable folder must stay locked
+    auto ev_fake = eng.evaluate(user_dir + "\\Temp\\wireguard.exe", "wireguard.exe", ip_net("1.1.1.1"), 443);
+    CHECK(ev_fake.action == RuleAction::VPN_ONLY);
+    CHECK(ev_fake.should_block_now == true);
+
+    auto ev_folder = eng.evaluate(user_dir + "\\wireguard\\evil.exe", "evil.exe", ip_net("1.1.1.1"), 443);
+    CHECK(ev_folder.should_block_now == true);
+
+    // Process name alone (unknown path) is not enough either
+    CHECK_FALSE(RuleEngine::is_protected_vpn_infrastructure("", "openvpn.exe"));
+
+    // The real install location still works
+    std::string pf = util::get_env_utf8(L"ProgramFiles");
+    REQUIRE(!pf.empty());
+    CHECK(RuleEngine::is_protected_vpn_infrastructure(pf + "\\WireGuard\\wireguard.exe", "wireguard.exe"));
+}
+
+TEST_CASE("App BLOCK rule beats website and LAN exemptions") {
+    RuleEngine eng;
+    ZenithConfig cfg;
+    cfg.settings.protection_enabled = true;
+
+    AppRule blk;
+    blk.id = "blk";
+    blk.match_type = AppMatchType::PROCESS_NAME;
+    blk.pattern = "spy.exe";
+    blk.action = RuleAction::BLOCK;
+    blk.allow_lan = true;
+
+    WebsiteRule allow_site;
+    allow_site.id = "w";
+    allow_site.domain_pattern = "example.com";
+    allow_site.action = RuleAction::ALLOW;
+
+    cfg.app_rules = {blk};
+    cfg.website_rules = {allow_site};
+    eng.update_config(cfg);
+
+    auto ev_web = eng.evaluate("C:\\x\\spy.exe", "spy.exe", ip_net("93.184.216.34"), 443, "example.com");
+    CHECK(ev_web.should_block_now == true);
+    auto ev_lan = eng.evaluate("C:\\x\\spy.exe", "spy.exe", ip_net("192.168.1.10"), 445);
+    CHECK(ev_lan.should_block_now == true);
+}
+
+TEST_CASE("PROMPT and BLOCK_DEFAULT modes hold unknown apps") {
+    RuleEngine eng;
+    ZenithConfig cfg;
+    cfg.settings.protection_enabled = true;
+    cfg.settings.unknown_app_mode = "PROMPT";
+    eng.update_config(cfg);
+    auto ev = eng.evaluate("C:\\Tools\\new.exe", "new.exe", ip_net("1.1.1.1"), 443);
+    CHECK(ev.action == RuleAction::PROMPT);
+    CHECK(ev.should_block_now == true);
+
+    eng.set_temp_decision("c:\\tools\\new.exe", RuleAction::ALLOW, 60);
+    auto ev2 = eng.evaluate("C:\\Tools\\new.exe", "new.exe", ip_net("1.1.1.1"), 443);
+    CHECK(ev2.action == RuleAction::ALLOW);
+    CHECK(ev2.should_block_now == false);
+
+    cfg.settings.unknown_app_mode = "BLOCK_DEFAULT";
+    eng.update_config(cfg);
+    auto ev3 = eng.evaluate("C:\\Tools\\other.exe", "other.exe", ip_net("1.1.1.1"), 443);
+    CHECK(ev3.action == RuleAction::BLOCK_WAN);
+    CHECK(ev3.should_block_now == true);
+}
+
+TEST_CASE("Programs started by a locked app inherit its VPN lock") {
+    RuleEngine eng;
+    ZenithConfig cfg;
+    cfg.settings.protection_enabled = true;
+
+    AppRule ide;
+    ide.id = "ide";
+    ide.display_name = "Antigravity";
+    ide.match_type = AppMatchType::FOLDER_TREE;
+    ide.pattern = "C:\\Users\\me\\AppData\\Local\\Programs\\Antigravity\\*";
+    ide.action = RuleAction::VPN_ONLY;
+    ide.target_adapter.mode = SelectorMode::PRIMARY_VPN;
+    ide.include_children = true;
+    cfg.app_rules = {ide};
+    eng.update_config(cfg);
+
+    // Parent chain: curl.exe (pid 300) <- powershell.exe (pid 200) <- Antigravity.exe
+    eng.set_ancestry_provider([](uint32_t pid) -> std::vector<std::string> {
+        if (pid == 300) return {"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                                "C:\\Users\\me\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe"};
+        return {};
+    });
+
+    // VPN is down, Wi-Fi is up
+    eng.update_adapters({
+        make_adapter("windscribe", "Windscribe", "Windscribe", AdapterCategory::VPN_COMMERCIAL, 30, false),
+        make_adapter("wifi", "Wi-Fi", "Wireless", AdapterCategory::PHYSICAL_WAN, 9, true, "192.168.0.106")
+    });
+
+    auto child = eng.evaluate("C:\\Windows\\System32\\curl.exe", "curl.exe", ip_net("34.117.59.81"), 443, "", 300);
+    CHECK(child.action == RuleAction::VPN_ONLY);
+    CHECK(child.should_block_now == true);
+
+    // The same curl.exe started by the user (no locked parent) is not affected
+    auto mine = eng.evaluate("C:\\Windows\\System32\\curl.exe", "curl.exe", ip_net("34.117.59.81"), 443, "", 999);
+    CHECK(mine.should_block_now == false);
+
+    // Turning include_children off stops the inheritance
+    cfg.app_rules[0].include_children = false;
+    eng.update_config(cfg);
+    auto child2 = eng.evaluate("C:\\Windows\\System32\\curl.exe", "curl.exe", ip_net("34.117.59.81"), 443, "", 300);
+    CHECK(child2.should_block_now == false);
+}
+
+TEST_CASE("Website ALLOW or DIRECT rules never loosen a VPN-locked app") {
+    RuleEngine eng;
+    ZenithConfig cfg;
+    cfg.settings.protection_enabled = true;
+
+    AppRule ide;
+    ide.id = "ide";
+    ide.match_type = AppMatchType::PROCESS_NAME;
+    ide.pattern = "antigravity.exe";
+    ide.action = RuleAction::VPN_ONLY;
+
+    WebsiteRule site_allow;
+    site_allow.id = "w1";
+    site_allow.domain_pattern = "*.google.com";
+    site_allow.action = RuleAction::ALLOW;
+
+    WebsiteRule site_direct;
+    site_direct.id = "w2";
+    site_direct.domain_pattern = "ifconfig.me";
+    site_direct.action = RuleAction::DIRECT_ONLY;
+    site_direct.target_adapter.mode = SelectorMode::DIRECT_WAN;
+
+    cfg.app_rules = {ide};
+    cfg.website_rules = {site_allow, site_direct};
+    eng.update_config(cfg);
+    eng.update_adapters({
+        make_adapter("expressvpn", "ExpressVPN", "ExpressVPN", AdapterCategory::VPN_COMMERCIAL, 21, false),
+        make_adapter("wifi", "Wi-Fi", "Wireless", AdapterCategory::PHYSICAL_WAN, 9, true, "192.168.0.106")
+    });
+
+    auto a = eng.evaluate("C:\\x\\antigravity.exe", "antigravity.exe", ip_net("142.250.1.1"), 443, "apis.google.com");
+    CHECK(a.action == RuleAction::VPN_ONLY);
+    CHECK(a.should_block_now == true);
+
+    auto b = eng.evaluate("C:\\x\\antigravity.exe", "antigravity.exe", ip_net("34.117.59.81"), 443, "ifconfig.me");
+    CHECK(b.action == RuleAction::VPN_ONLY);
+    CHECK(b.should_block_now == true);
+
+    // Other apps still follow the website rule
+    auto c = eng.evaluate("C:\\x\\chrome.exe", "chrome.exe", ip_net("34.117.59.81"), 443, "ifconfig.me");
+    CHECK(c.action == RuleAction::DIRECT_ONLY);
+}
+
+TEST_CASE("Rules saved before include_children existed lock children by default") {
+    nlohmann::json j = {{"id", "old"}, {"pattern", "x.exe"}, {"action", "VPN_ONLY"}};
+    AppRule r = j.get<AppRule>();
+    CHECK(r.include_children == true);
+    nlohmann::json back = r;
+    CHECK(back.value("include_children", false) == true);
+}

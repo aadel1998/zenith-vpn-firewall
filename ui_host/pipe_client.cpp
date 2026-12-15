@@ -1,5 +1,6 @@
 #include "pipe_client.hpp"
 
+#include <aclapi.h>
 #include <bcrypt.h>
 #include <shellapi.h>
 
@@ -90,8 +91,29 @@ bool PipeClient::ensure_connected(std::string& out_error) {
         out_error = "Failed to connect to Zenith Engine pipe (" + std::to_string(GetLastError()) + ")";
         return false;
     }
+    if (!pipe_server_is_privileged(h)) {
+        CloseHandle(h);
+        out_error = "Refusing Zenith IPC pipe that is not owned by SYSTEM or Administrators";
+        return false;
+    }
     pipe_ = h;
     return true;
+}
+
+// Any local program can create a pipe with our name before the engine does. Such a fake server
+// would receive the session token. The real engine runs elevated or as SYSTEM, so its pipe is
+// owned by BUILTIN\Administrators or LocalSystem; a standard user's pipe is owned by that user.
+bool PipeClient::pipe_server_is_privileged(HANDLE pipe) {
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION,
+                        &owner, nullptr, nullptr, nullptr, &sd) != ERROR_SUCCESS || !owner) {
+        if (sd) LocalFree(sd);
+        return false;
+    }
+    bool ok = IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinBuiltinAdministratorsSid);
+    LocalFree(sd);
+    return ok;
 }
 
 bool PipeClient::launch_elevated_engine(std::string& out_error) {
@@ -101,7 +123,7 @@ bool PipeClient::launch_elevated_engine(std::string& out_error) {
     std::filesystem::path engine_exe = exe_dir / L"ZenithEngine.exe";
     std::error_code ec;
     if (!std::filesystem::exists(engine_exe, ec)) {
-        out_error = "ZenithEngine.exe not found next to ZenithStudio.exe";
+        out_error = "ZenithEngine.exe not found next to ZenithVPN.exe";
         return false;
     }
 

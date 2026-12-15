@@ -66,20 +66,20 @@ add_custom_command(TARGET ZenithEngine POST_BUILD
 )
 
 # Un-elevated Desktop Shell (Win32 + Edge WebView2)
-add_executable(ZenithStudio WIN32
+add_executable(ZenithVPN WIN32
     ui_host/main.cpp
     ui_host/icon_extractor.cpp
     ui_host/pipe_client.cpp
     ui_host/webview_bridge.cpp
     ui_host/resources/zenith.rc
 )
-target_include_directories(ZenithStudio PRIVATE
+target_include_directories(ZenithVPN PRIVATE
     "${CMAKE_SOURCE_DIR}/shared"
     "${CMAKE_SOURCE_DIR}/ui_host"
     "${THIRD_PARTY_DIR}"
     "${WEBVIEW2_INC}"
 )
-target_link_libraries(ZenithStudio PRIVATE
+target_link_libraries(ZenithVPN PRIVATE
     "${WEBVIEW2_LIB_STATIC}"
     dwmapi
     comdlg32
@@ -93,7 +93,7 @@ target_link_libraries(ZenithStudio PRIVATE
     shlwapi
 )
 if(MSVC)
-    target_link_options(ZenithStudio PRIVATE /MANIFEST:NO)
+    target_link_options(ZenithVPN PRIVATE /MANIFEST:NO)
 endif()
 
 # Unit & Integration Tests

@@ -6,6 +6,7 @@ import { ToggleSwitch } from './ToggleSwitch';
 import { InfoTip, Tooltip } from './Tooltip';
 
 interface Props {
+  lockState: (rule: WebsiteRule) => string;
   rules: WebsiteRule[];
   adapters: AdapterInfo[];
   onUpsertRule: (rule: WebsiteRule) => Promise<void>;
@@ -23,6 +24,7 @@ const DEFAULT_PRIMARY: AdapterSelector = {
 const QUICK_EXAMPLES = ['ifconfig.me', '*.openai.com', 'ipleak.net', '*.github.com', '104.16.0.0/12'];
 
 export const WebsiteRulesView: React.FC<Props> = ({
+  lockState,
   rules,
   adapters,
   onUpsertRule,
@@ -36,8 +38,23 @@ export const WebsiteRulesView: React.FC<Props> = ({
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = domainInput.trim();
-    if (!cleaned) return;
+    // Many sites at once: split on commas, spaces, semicolons or new lines.
+    const items = Array.from(
+      new Set(
+        domainInput
+          .split(/[\s,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    );
+    if (items.length === 0) return;
+    for (const cleaned of items) {
+      await addOne(cleaned);
+    }
+    setDomainInput('');
+  };
+
+  const addOne = async (cleaned: string) => {
     await onUpsertRule({
       id: '',
       enabled: true,
@@ -56,7 +73,6 @@ export const WebsiteRulesView: React.FC<Props> = ({
       hit_count: 0,
       blocked_count: 0,
     });
-    setDomainInput('');
   };
 
   return (
@@ -65,7 +81,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
         <h2 className="text-base font-bold text-white">Websites & IP Routing</h2>
         <InfoTip
           side="bottom"
-          text="Uses tunnel-bound DNS + TLS ClientHello SNI & HTTP Host inspection so specific domains route through your chosen VPN (and block if offline) even on shared CDN IPs."
+          text="Matches website names when visible. Lock the entire browser for stronger protection."
         />
       </div>
 
@@ -77,13 +93,20 @@ export const WebsiteRulesView: React.FC<Props> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end">
           <div className="lg:col-span-5">
             <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-              Domain, Wildcard, or CIDR
+              Websites, wildcards or IP ranges (paste many, one per line or comma-separated)
             </label>
-            <input
+            <textarea
               value={domainInput}
               onChange={(e) => setDomainInput(e.target.value)}
-              placeholder="ifconfig.me · *.openai.com · 104.16.0.0/12"
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-white tabular-mono placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              rows={domainInput.includes('\n') ? 4 : 1}
+              placeholder="ifconfig.me, *.openai.com, 104.16.0.0/12"
+              className="w-full px-3 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-white tabular-mono placeholder:text-slate-500 focus:outline-none focus:border-cyan-500 resize-y"
             />
           </div>
 
@@ -155,7 +178,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
               </button>
             </Tooltip>
 
-            <Tooltip content="Blocks QUIC UDP/443 fallback so browsers use TLS/TCP where SNI accurately identifies every site">
+            <Tooltip content="Restrict some browser connections to improve website matching">
               <button
                 type="button"
                 onClick={() => setBlockQuic(!blockQuic)}
@@ -165,7 +188,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
                     : 'bg-slate-950 text-slate-400 border-slate-800'
                 }`}
               >
-                <Shield className="w-3 h-3" /> Strict SNI
+                <Shield className="w-3 h-3" /> Improve matching
               </button>
             </Tooltip>
           </div>
@@ -194,12 +217,12 @@ export const WebsiteRulesView: React.FC<Props> = ({
                   <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
                   <span className="text-sm font-bold text-white tabular-mono">{w.domain_pattern}</span>
                   <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-400 border border-slate-700">
-                    {w.is_cidr ? 'CIDR' : 'DNS + SNI'}
+                    {w.is_cidr ? 'IP range' : 'Website'}
                   </span>
                   {w.action === 'VPN_ONLY' && (
-                    <Tooltip content="Blocked immediately if target VPN goes offline">
+                    <Tooltip content="VPN connection status">
                       <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                        <Lock className="w-2.5 h-2.5" /> Locked
+                        <Lock className="w-2.5 h-2.5" /> {lockState(w)}
                       </span>
                     </Tooltip>
                   )}

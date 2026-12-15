@@ -165,6 +165,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
         size_t start = dev_pos + 10;
         size_t end = cmd.find(L' ', start);
         dev_url = cmd.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+        // Development pages receive native privileges. Accept only a loopback Vite origin.
+        const auto port = dev_url.find_last_of(L':');
+        if (dev_url.ends_with(L"/")) dev_url.pop_back();
+        if ((!dev_url.starts_with(L"http://localhost:") && !dev_url.starts_with(L"http://127.0.0.1:")) ||
+            port != dev_url.find(L':', 5) || port + 1 >= dev_url.size() ||
+            dev_url.find_first_not_of(L"0123456789", port + 1) != std::wstring::npos) {
+            dev_url.clear();
+        } else {
+            dev_url += L"/";
+        }
     }
 
     WNDCLASSEXW wc{};
@@ -208,13 +218,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
     state.bridge->initialize(dev_url);
 
     // Connect or auto-launch elevated engine in background
+    std::thread startup;
     if (!no_auto_elevate) {
-        std::thread([&state]() {
+        startup = std::thread([&state]() {
             if (!state.pipe.is_engine_reachable()) {
                 std::string err;
                 state.pipe.launch_elevated_engine(err);
             }
-        }).detach();
+        });
     }
 
     MSG msg{};
@@ -223,6 +234,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
         DispatchMessageW(&msg);
     }
 
+    if (startup.joinable()) startup.join();
     // If running portable engine spawned by us, request clean shutdown on UI close
     // (Installed Windows Service ignores shutdown or stays active as background firewall)
     auto st = state.pipe.call("get_snapshot");

@@ -99,6 +99,9 @@ public:
 
         ZenithConfig cfg = config_store_.load();
         rule_engine_.update_config(cfg);
+        rule_engine_.set_ancestry_provider([this](uint32_t pid) {
+            return proc_resolver_.ancestor_exe_paths(pid);
+        });
 
         if (util::is_process_elevated()) {
             std::string wfp_err;
@@ -152,6 +155,7 @@ public:
         if (wake != INVALID_HANDLE_VALUE) CloseHandle(wake);
 
         if (ipc_thread_.joinable()) ipc_thread_.join();
+        stop_pipe_clients();
         if (reconcile_thread_.joinable()) reconcile_thread_.join();
         if (parent_watch_thread_.joinable()) parent_watch_thread_.join();
 
@@ -160,7 +164,10 @@ public:
             divert_.reset();
         }
 
-        bool preserve_boot = rule_engine_.get_config().settings.boot_time_kill_switch && !portable_mode_;
+        // Service mode keeps the kill-switch blocks over a restart (Windows shutdown stops the
+        // service too), so locked apps can't reach the internet before the service is back up.
+        // Uninstalling the service clears them.
+        bool preserve_boot = !portable_mode_ && !purge_on_stop_.load();
         wfp_.shutdown(preserve_boot);
         route_mgr_.cleanup_transient_routes();
 
@@ -168,6 +175,25 @@ public:
             WSACleanup();
             wsa_started_ = false;
         }
+    }
+
+    // Brings WFP + WinDivert back after a failed hand-over to the service.
+    void restart_enforcement() {
+        if (!util::is_process_elevated()) return;
+        std::string err;
+        if (!wfp_.initialize(err)) set_last_error("WFP Init Warning: " + err);
+        if (!divert_) {
+            divert_ = std::make_unique<DivertEngine>(
+                rule_engine_, proc_resolver_, route_mgr_, domain_cache_,
+                [this](const FlowEvent& fe) { push_flow_event(fe); });
+            std::string div_err;
+            if (!divert_->start(div_err)) {
+                set_last_error("WinDivert Warning: " + div_err);
+                divert_.reset();
+            }
+        }
+        rules_dirty_.store(true);
+        reconcile_now(true);
     }
 
     void request_stop() {
@@ -200,6 +226,14 @@ private:
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
             if (!running_.load()) break;
+            // Record parent chains often, so a child stays linked to its locked app even after
+            // a short-lived middle process (cmd.exe, a shell) has exited.
+            {
+                auto cfg_now = rule_engine_.get_config();
+                bool any_children = false;
+                for (const auto& r : cfg_now.app_rules) any_children |= (r.enabled && r.include_children);
+                if (any_children) proc_resolver_.refresh_all_ancestry();
+            }
             reconcile_now(false);
             if (++tick % 20 == 0) {
                 proc_resolver_.prune_exited();
@@ -224,6 +258,8 @@ private:
     void reconcile_now(bool force_sync) {
         std::lock_guard<std::mutex> lock(reconcile_mu_);
 
+        // Consume before taking the snapshot so concurrent edits remain pending.
+        const bool dirty = rules_dirty_.exchange(false);
         auto scanned = adapters_.scan();
         rule_engine_.update_adapters(scanned);
 
@@ -276,13 +312,34 @@ private:
             }
         }
 
-        if (!topology_changed && !rules_dirty_.exchange(false)) {
+        // A newly started program (an app's helper, or a PROCESS_NAME / folder match) needs its
+        // kernel filters now, not at the next network change. So a change in the set of
+        // running programs also triggers a re-sync.
+        std::vector<DiscoveredApp> apps;
+        if (wfp_.is_initialized()) {
+            apps = proc_resolver_.discover_apps(false);
+            std::set<std::string> exe_set;
+            // Only programs that some rule cares about; any other process starting must not
+            // cause a full filter rebuild.
+            for (const auto& app : apps) {
+                if (app.exe_path.empty()) continue;
+                if (rule_engine_.match_app_rule(app.exe_path, app.process_name) ||
+                    RuleEngine::is_protected_vpn_infrastructure(app.exe_path, app.process_name)) {
+                    exe_set.insert(util::to_lower_ascii(app.exe_path));
+                }
+            }
+            if (exe_set != prev_running_exes_) {
+                prev_running_exes_ = std::move(exe_set);
+                topology_changed = true;
+            }
+        }
+
+        if (!topology_changed && !dirty) {
             return;
         }
 
         // Sync WFP Kernel Filters + Sever any native OS TCP connections for apps whose VPN just dropped!
         if (wfp_.is_initialized()) {
-            auto apps = proc_resolver_.discover_apps(false);
             std::vector<std::string> running_exes;
             std::set<uint32_t> kill_pids;
             std::set<uint32_t> allowed_local_ips;
@@ -290,7 +347,7 @@ private:
             for (const auto& app : apps) {
                 if (!app.exe_path.empty()) running_exes.push_back(app.exe_path);
                 if (app.pid > 4 && cfg.settings.protection_enabled) {
-                    auto ev = rule_engine_.evaluate(app.exe_path, app.process_name, 0, 0, "");
+                    auto ev = rule_engine_.evaluate(app.exe_path, app.process_name, 0, 0, "", app.pid);
                     if (ev.should_block_now) {
                         kill_pids.insert(app.pid);
                     } else if (ev.action == RuleAction::VPN_ONLY && ev.resolved_adapter) {
@@ -336,9 +393,13 @@ private:
             }
 
             std::string sync_err;
+            // In service mode the block filters are saved by Windows (persistent), so they are
+            // in force from the moment the PC starts, before the service and before any app.
+            if (!portable_mode_) cfg.settings.boot_time_kill_switch = true;
             if (!wfp_.sync_rules(cfg, scanned, running_exes, blocked_domain_ips,
                                  divert_ && divert_->is_running(), sync_err)) {
-                last_error_ = sync_err;
+                rules_dirty_.store(true);
+                set_last_error(sync_err);
             }
         }
     }
@@ -354,7 +415,7 @@ private:
         st.wfp_active = wfp_.is_initialized();
         st.wfp_filter_count = wfp_.active_filter_count();
         st.divert_active = divert_ && divert_->is_running();
-        st.last_error = last_error_;
+        st.last_error = get_last_error();
 
         if (divert_) {
             auto ds = divert_->get_stats();
@@ -379,9 +440,13 @@ private:
             st.active_primary_vpn_up = false;
         }
 
-        st.kill_switch_engaged = cfg.settings.protection_enabled &&
-                                 ((cfg.settings.global_kill_switch && !st.active_primary_vpn_up) ||
-                                  !st.active_primary_vpn_up);
+        // The old expression reduced to "VPN is down", so it showed "engaged" even with no
+        // kill-switch rule at all. Engaged = something is actually being held back.
+        bool has_vpn_only_rule = false;
+        for (const auto& ar : cfg.app_rules) has_vpn_only_rule |= (ar.enabled && ar.action == RuleAction::VPN_ONLY);
+        for (const auto& wr : cfg.website_rules) has_vpn_only_rule |= (wr.enabled && wr.action == RuleAction::VPN_ONLY);
+        st.kill_switch_engaged = cfg.settings.protection_enabled && !st.active_primary_vpn_up &&
+                                 (cfg.settings.global_kill_switch || has_vpn_only_rule);
         return st;
     }
 
@@ -394,15 +459,40 @@ private:
         return cfg;
     }
 
+    static bool constant_time_equals(const std::string& a, const std::string& b) {
+        if (a.size() != b.size()) return false;
+        unsigned char diff = 0;
+        for (size_t i = 0; i < a.size(); ++i) diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+        return diff == 0;
+    }
+
+    void set_last_error(std::string e) {
+        std::lock_guard<std::mutex> lock(last_error_mu_);
+        last_error_ = std::move(e);
+    }
+
+    std::string get_last_error() {
+        std::lock_guard<std::mutex> lock(last_error_mu_);
+        return last_error_;
+    }
+
     ipc::RpcResponse handle_rpc(const ipc::RpcRequest& req) {
         ipc::RpcResponse resp;
         resp.id = req.id;
 
-        if (!auth_token_.empty() && req.auth_token != auth_token_) {
-            resp.ok = false;
-            resp.error = "Unauthorized IPC client";
-            return resp;
+        if (!auth_token_.empty()) {
+            // Portable mode: the UI that launched us holds the random session token.
+            if (!constant_time_equals(req.auth_token, auth_token_)) {
+                resp.ok = false;
+                resp.error = "Unauthorized IPC client";
+                return resp;
+            }
         }
+        // Service mode has no token: any signed-in user of this PC may use the app.
+
+        // One RPC at a time: handlers read, change and save the whole config, and two clients
+        // at once would silently lose one of the changes.
+        std::lock_guard<std::mutex> rpc_lock(rpc_mu_);
 
         try {
             if (req.method == "get_snapshot") {
@@ -493,7 +583,10 @@ private:
                     std::remove_if(cfg.app_rules.begin(), cfg.app_rules.end(), [&](const AppRule& x) { return x.id == id; }),
                     cfg.app_rules.end());
                 std::string err;
-                config_store_.save(cfg, err);
+                if (!config_store_.save(cfg, err)) {
+                    resp.error = err;
+                    return resp;
+                }
                 rule_engine_.update_config(cfg);
                 rules_dirty_.store(true);
                 reconcile_now(true);
@@ -542,7 +635,10 @@ private:
                     std::remove_if(cfg.website_rules.begin(), cfg.website_rules.end(), [&](const WebsiteRule& x) { return x.id == id; }),
                     cfg.website_rules.end());
                 std::string err;
-                config_store_.save(cfg, err);
+                if (!config_store_.save(cfg, err)) {
+                    resp.error = err;
+                    return resp;
+                }
                 rule_engine_.update_config(cfg);
                 rules_dirty_.store(true);
                 reconcile_now(true);
@@ -581,7 +677,10 @@ private:
                             auto cfg = rule_engine_.get_config();
                             cfg.app_rules.push_back(ar);
                             std::string err;
-                            config_store_.save(cfg, err);
+                            if (!config_store_.save(cfg, err)) {
+                                resp.error = err;
+                                return resp;
+                            }
                             rule_engine_.update_config(cfg);
                         } else {
                             rule_engine_.set_temp_decision(util::to_lower_ascii(p.exe_path), action, 600);
@@ -620,15 +719,37 @@ private:
                 wchar_t exe_buf[MAX_PATH * 2]{};
                 GetModuleFileNameW(nullptr, exe_buf, MAX_PATH * 2);
                 std::string err;
+
+                // The service reads %ProgramData%\ZenithStudio\config.json, not the portable
+                // data\config.json. Hand the current rules over, or the service starts with none.
+                if (portable_mode_) {
+                    ConfigStore service_store(false);
+                    if (!service_store.save(rule_engine_.get_config(), err)) {
+                        resp.error = "Could not copy rules for the service: " + err;
+                        return resp;
+                    }
+                    // Release WFP and WinDivert first. Both engines share one WFP provider, so
+                    // stopping this engine AFTER the service started would delete the service's
+                    // filters. The gap is the second or two the service needs to start.
+                    if (divert_) { divert_->stop(); divert_.reset(); }
+                    wfp_.shutdown(false);
+                }
+
                 if (!ServiceInstaller::install_and_start(exe_buf, err)) {
+                    if (portable_mode_) restart_enforcement();
                     resp.error = err;
                     return resp;
                 }
                 resp.result = nlohmann::json{{"status", build_status()}};
                 resp.ok = true;
+                // The service is now the engine; the UI reconnects to it on its next call.
+                if (portable_mode_) request_stop();
             } else if (req.method == "uninstall_service") {
                 std::string err;
+                // Uninstalling must not leave boot-time block filters behind.
+                purge_on_stop_.store(true);
                 if (!ServiceInstaller::stop_and_uninstall(err)) {
+                    purge_on_stop_.store(false);
                     resp.error = err;
                     return resp;
                 }
@@ -646,7 +767,6 @@ private:
         }
         return resp;
     }
-
     void handle_pipe_client(HANDLE pipe) {
         while (running_.load()) {
             uint32_t len = 0;
@@ -671,9 +791,28 @@ private:
             if (!write_exact(pipe, &out_len, sizeof(out_len))) break;
             if (!write_exact(pipe, resp_str.data(), out_len)) break;
         }
+        {
+            std::lock_guard<std::mutex> lock(clients_mu_);
+            client_pipes_.erase(pipe);
+        }
         FlushFileBuffers(pipe);
         DisconnectNamedPipe(pipe);
         CloseHandle(pipe);
+        active_clients_.fetch_sub(1);
+    }
+
+    // Client threads are detached and use `this`. Unblock their pending ReadFile calls and wait
+    // (bounded) for them to leave before the controller is destroyed.
+    void stop_pipe_clients() {
+        {
+            std::lock_guard<std::mutex> lock(clients_mu_);
+            for (HANDLE p : client_pipes_) CancelIoEx(p, nullptr);
+        }
+        for (int i = 0; i < 50 && active_clients_.load() > 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            std::lock_guard<std::mutex> lock(clients_mu_);
+            for (HANDLE p : client_pipes_) CancelIoEx(p, nullptr);
+        }
     }
 
     void ipc_accept_loop() {
@@ -709,6 +848,11 @@ private:
                 break;
             }
             if (connected) {
+                {
+                    std::lock_guard<std::mutex> lock(clients_mu_);
+                    client_pipes_.insert(pipe);
+                }
+                active_clients_.fetch_add(1);
                 std::thread(&ZenithCoreController::handle_pipe_client, this, pipe).detach();
             } else {
                 CloseHandle(pipe);
@@ -743,11 +887,20 @@ private:
 
     std::mutex reconcile_mu_;
     std::unordered_map<uint32_t, bool> prev_if_up_;
+    std::set<std::string> prev_running_exes_;
 
     std::mutex events_mu_;
     std::deque<FlowEvent> events_;
     uint64_t next_event_id_ = 1;
 
+    std::mutex rpc_mu_;
+    std::atomic<bool> purge_on_stop_{false};
+
+    std::mutex clients_mu_;
+    std::set<HANDLE> client_pipes_;
+    std::atomic<int> active_clients_{0};
+
+    std::mutex last_error_mu_;
     std::string last_error_;
 };
 
@@ -863,6 +1016,12 @@ int wmain(int argc, wchar_t* argv[]) {
         if (!zenith::ServiceInstaller::stop_and_uninstall(err)) {
             fwprintf(stderr, L"Uninstall service failed: %S\n", err.c_str());
             return 1;
+        }
+        // The service kept its boot-time blocks when it stopped; remove them now.
+        {
+            zenith::WfpFirewall cleanup;
+            std::string werr;
+            if (cleanup.initialize(werr)) cleanup.shutdown(false); // initialize() sweeps old filters
         }
         wprintf(L"ZenithFirewallService stopped and uninstalled.\n");
         return 0;

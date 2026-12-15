@@ -28,10 +28,10 @@ export const AdapterSelectorControl: React.FC<Props> = ({
   );
   const hotspotAdapters = adapters.filter((a) => a.category === 'HOTSPOT_TETHER');
   const wanAdapters = adapters.filter((a) => a.category === 'PHYSICAL_WAN');
-  const hasAny = vpnAdapters.length + hotspotAdapters.length + wanAdapters.length > 0;
+  const primaryPicker = !allowPrimaryOption && !allowDirectOption;
 
   const findCurrentValue = (): string => {
-    if (value.mode === 'PRIMARY_VPN' && allowPrimaryOption) return '__PRIMARY__';
+    if (value.mode === 'PRIMARY_VPN' && (allowPrimaryOption || primaryPicker)) return '__PRIMARY__';
     if (value.mode === 'DIRECT_WAN' && allowDirectOption) return '__DIRECT__';
 
     const candidate = adapters.find(
@@ -45,7 +45,7 @@ export const AdapterSelectorControl: React.FC<Props> = ({
               .includes(value.description_pattern.toLowerCase())))
     );
     if (candidate) return candidate.id;
-    return allowPrimaryOption ? '__PRIMARY__' : (vpnAdapters[0]?.id ?? '__NONE__');
+    return '__NONE__';
   };
 
   const handleSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -84,7 +84,7 @@ export const AdapterSelectorControl: React.FC<Props> = ({
   };
 
   return (
-    <select
+    <select aria-label={primaryPicker ? 'Primary VPN' : 'Choose network or VPN'}
       value={findCurrentValue()}
       onChange={handleSelect}
       disabled={disabled}
@@ -94,8 +94,9 @@ export const AdapterSelectorControl: React.FC<Props> = ({
     >
       {allowPrimaryOption && <option value="__PRIMARY__">Primary VPN</option>}
       {allowDirectOption && <option value="__DIRECT__">Direct Physical WAN</option>}
-      {!hasAny && !allowPrimaryOption && !allowDirectOption && (
-        <option value="__NONE__">Select VPN Adapter...</option>
+      {primaryPicker && <option value="__PRIMARY__">Auto · Primary VPN</option>}
+      {findCurrentValue() === '__NONE__' && (
+        <option value="__NONE__" disabled>{value.alias_pattern || value.vendor_tag || 'Selected network'} · Offline</option>
       )}
       {vpnAdapters.length > 0 && (
         <optgroup label="VPN Adapters">
@@ -103,7 +104,7 @@ export const AdapterSelectorControl: React.FC<Props> = ({
             <option key={a.id} value={a.id}>
               {a.is_up ? '● ' : '○ '}
               {a.display_name}
-              {a.is_up && a.ipv4_addresses[0] ? ` (${a.ipv4_addresses[0]})` : ' · Offline'}
+              {a.is_up && a.ipv4_addresses[0] ? ' · Connected' : ' · Offline'}
             </option>
           ))}
         </optgroup>
@@ -124,7 +125,7 @@ export const AdapterSelectorControl: React.FC<Props> = ({
             <option key={a.id} value={a.id}>
               {a.is_up ? '● ' : '○ '}
               {a.display_name}
-              {a.is_up && a.ipv4_addresses[0] ? ` (${a.ipv4_addresses[0]})` : ''}
+              {a.is_up && a.ipv4_addresses[0] ? ' · Connected' : ''}
             </option>
           ))}
         </optgroup>

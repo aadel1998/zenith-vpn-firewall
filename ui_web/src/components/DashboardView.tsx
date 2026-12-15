@@ -88,6 +88,13 @@ export const DashboardView: React.FC<Props> = ({
 
   return (
     <div className="space-y-5">
+      {!config.app_rules.length && !config.website_rules.length && (
+        <section className="rounded-2xl border border-cyan-500/30 bg-cyan-500/5 p-5">
+          <h2 className="text-xl font-semibold text-white">Pick your VPN, then lock your apps</h2>
+          <p className="mt-2 text-sm text-slate-300">Connect your VPN and choose it above. Select one or more apps to lock. Other apps keep their usual connection unless Global Lock is on.</p>
+          <button className="mt-4 rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950" onClick={() => onNavigate('apps')}>Lock an app</button>
+        </section>
+      )}
       {/* Hero Protection + Live Telemetry Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div
@@ -120,11 +127,11 @@ export const DashboardView: React.FC<Props> = ({
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-base font-bold text-white">
-                    {!config.settings.protection_enabled
+                    {!status.engine_connected ? 'Waiting for the engine' : !config.settings.protection_enabled
                       ? 'Firewall Paused'
                       : status.active_primary_vpn_up
                       ? status.active_primary_vpn_name
-                      : 'Kill Switch Armed'}
+                      : 'Primary VPN offline'}
                   </h2>
                   <span
                     className={`px-2 py-0.5 text-[10px] font-bold rounded-full border ${
@@ -137,6 +144,7 @@ export const DashboardView: React.FC<Props> = ({
                   >
                     {!config.settings.protection_enabled
                       ? 'PAUSED'
+                      : !status.engine_connected ? 'NOT VERIFIED'
                       : status.active_primary_vpn_up
                       ? 'TUNNEL ACTIVE'
                       : 'VPN OFFLINE'}
@@ -145,8 +153,8 @@ export const DashboardView: React.FC<Props> = ({
                     side="bottom"
                     text={
                       status.active_primary_vpn_up
-                        ? 'VPN-locked apps and domains are bound to this tunnel with kernel WFP & WinDivert leak enforcement.'
-                        : 'Selected VPN is offline. All VPN-Only apps and websites are blocked from Wi-Fi/Ethernet.'
+                        ? 'The selected VPN is connected. Check your rules and run a leak audit.'
+                        : 'Check your VPN connection before using locked apps.'
                     }
                   />
                 </div>
@@ -188,7 +196,7 @@ export const DashboardView: React.FC<Props> = ({
               </div>
             </Tooltip>
 
-            <Tooltip content="Domains & CIDRs forced through VPN with DNS/SNI lock">
+            <Tooltip content="Websites and address ranges assigned to a VPN">
               <div className="w-full bg-slate-950/55 rounded-xl px-3 py-2.5 border border-slate-800/60">
                 <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
                   <Globe className="w-3 h-3 text-cyan-400" />

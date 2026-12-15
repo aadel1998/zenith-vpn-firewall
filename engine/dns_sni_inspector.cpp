@@ -84,7 +84,9 @@ std::optional<CidrBlockV4> CidrBlockV4::parse(const std::string& s) {
     if (slash != std::string::npos) {
         ip_part = s.substr(0, slash);
         std::string pstr = s.substr(slash + 1);
-        if (pstr.empty()) return std::nullopt;
+        // At most 2 digits: std::stoi throws on huge values, which would crash the reconcile thread
+        // when a bad CIDR arrives through config.json or import_config.
+        if (pstr.empty() || pstr.size() > 2) return std::nullopt;
         for (char c : pstr) {
             if (!std::isdigit(static_cast<unsigned char>(c))) return std::nullopt;
         }

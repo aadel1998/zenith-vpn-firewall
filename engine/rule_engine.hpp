@@ -1,6 +1,9 @@
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -45,7 +48,13 @@ public:
         const std::string& process_name,
         uint32_t dst_ipv4_net,
         uint16_t dst_port,
-        const std::string& hostname = "") const;
+        const std::string& hostname = "",
+        uint32_t pid = 0) const;
+
+    // Returns the exe paths of a process's parents (closest first). When set, a process with no
+    // rule of its own inherits the rule of the nearest parent whose rule has include_children.
+    using AncestryProvider = std::function<std::vector<std::string>(uint32_t pid)>;
+    void set_ancestry_provider(AncestryProvider provider);
 
     // Evaluates app-level match only (used for WFP static/dynamic filter synthesis).
     std::optional<AppRule> match_app_rule(const std::string& exe_path, const std::string& process_name) const;
@@ -61,6 +70,10 @@ public:
     static bool is_loopback_v4(uint32_t ip_net);
     static bool is_known_doh_resolver_v4(uint32_t ip_net);
     static bool is_protected_vpn_infrastructure(const std::string& exe_path, const std::string& process_name);
+    static bool in_folder(const std::string& path, const std::string& folder) {
+        return !folder.empty() && path.rfind(folder, 0) == 0 &&
+               (path.size() == folder.size() || path[folder.size()] == '\\');
+    }
     static bool wildcard_match_ci(const std::string& pattern, const std::string& text);
 
     // Interactive prompt management
@@ -86,6 +99,10 @@ private:
     std::vector<AdapterInfo> adapters_;
     std::unordered_map<std::string, PromptRequest> pending_prompts_;
     std::unordered_map<std::string, TempDecision> temp_decisions_;
+
+    mutable std::mutex ancestry_mu_;
+    AncestryProvider ancestry_provider_;
+    std::atomic<bool> any_rule_includes_children_{false};
 };
 
 } // namespace zenith

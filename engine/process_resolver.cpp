@@ -238,6 +238,112 @@ std::optional<ProcessIdentity> ProcessResolver::resolve_pid(uint32_t pid) {
     return fresh;
 }
 
+std::unordered_map<uint32_t, uint32_t> ProcessResolver::snapshot_parent_map() {
+    std::unordered_map<uint32_t, uint32_t> parents;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return parents;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            parents[pe.th32ProcessID] = pe.th32ParentProcessID;
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return parents;
+}
+
+std::vector<std::string> ProcessResolver::compute_ancestry(
+    uint32_t pid, const std::unordered_map<uint32_t, uint32_t>& parents) {
+
+    std::vector<std::string> chain;
+    auto self = resolve_pid(pid);
+    if (!self) return chain;
+
+    uint32_t cur = pid;
+    uint64_t cur_ct = self->create_time;
+    for (int depth = 0; depth < 16; ++depth) {
+        auto it = parents.find(cur);
+        if (it == parents.end()) break;
+        const uint32_t ppid = it->second;
+        if (ppid <= 4 || ppid == cur) break;
+
+        // A parent already in the cache brings its whole chain, even if its own parent is gone.
+        {
+            std::lock_guard<std::mutex> lock(ancestry_mu_);
+            auto cached = ancestry_cache_.find(ppid);
+            if (cached != ancestry_cache_.end()) {
+                auto parent = resolve_pid(ppid);
+                if (parent && parent->create_time == cached->second.create_time &&
+                    (cur_ct == 0 || parent->create_time <= cur_ct)) {
+                    chain.push_back(parent->exe_path);
+                    chain.insert(chain.end(), cached->second.ancestors.begin(), cached->second.ancestors.end());
+                    break;
+                }
+            }
+        }
+
+        auto parent = resolve_pid(ppid);
+        if (!parent || parent->exe_path.empty()) break;
+        // Windows reuses PIDs: a "parent" that started after the child is a stranger.
+        if (cur_ct != 0 && parent->create_time != 0 && parent->create_time > cur_ct) break;
+        chain.push_back(parent->exe_path);
+        cur = ppid;
+        cur_ct = parent->create_time;
+    }
+    if (chain.size() > 16) chain.resize(16);
+
+    std::lock_guard<std::mutex> lock(ancestry_mu_);
+    ancestry_cache_[pid] = AncestryEntry{self->create_time, chain, std::chrono::steady_clock::now()};
+    return chain;
+}
+
+std::vector<std::string> ProcessResolver::ancestor_exe_paths(uint32_t pid) {
+    if (pid <= 4) return {};
+    const auto now = std::chrono::steady_clock::now();
+    // Called for every packet: trust a fresh cache entry without re-opening the process.
+    {
+        std::lock_guard<std::mutex> lock(ancestry_mu_);
+        auto it = ancestry_cache_.find(pid);
+        if (it != ancestry_cache_.end() && now - it->second.checked_at < std::chrono::seconds(2)) {
+            return it->second.ancestors;
+        }
+    }
+    auto self = resolve_pid(pid);
+    if (!self) return {};
+    {
+        std::lock_guard<std::mutex> lock(ancestry_mu_);
+        auto it = ancestry_cache_.find(pid);
+        if (it != ancestry_cache_.end() && it->second.create_time == self->create_time) {
+            it->second.checked_at = now;
+            return it->second.ancestors;
+        }
+    }
+    return compute_ancestry(pid, snapshot_parent_map());
+}
+
+void ProcessResolver::refresh_all_ancestry() {
+    auto parents = snapshot_parent_map();
+    for (const auto& [pid, ppid] : parents) {
+        if (pid <= 4) continue;
+        auto self = resolve_pid(pid);
+        if (!self) continue;
+        bool known = false;
+        {
+            std::lock_guard<std::mutex> lock(ancestry_mu_);
+            auto it = ancestry_cache_.find(pid);
+            known = it != ancestry_cache_.end() && it->second.create_time == self->create_time;
+        }
+        if (!known) compute_ancestry(pid, parents);
+    }
+    // Forget processes that are gone.
+    std::lock_guard<std::mutex> lock(ancestry_mu_);
+    for (auto it = ancestry_cache_.begin(); it != ancestry_cache_.end();) {
+        if (parents.count(it->first) == 0) it = ancestry_cache_.erase(it);
+        else ++it;
+    }
+}
+
 void ProcessResolver::prune_exited() {
     std::lock_guard<std::mutex> lock(mu_);
     for (auto it = cache_.begin(); it != cache_.end();) {

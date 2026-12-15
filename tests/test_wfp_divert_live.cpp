@@ -110,3 +110,62 @@ TEST_CASE("Elevated WFP filter lifecycle and WinDivert driver load") {
     CHECK_FALSE(wfp.is_initialized());
     WSACleanup();
 }
+
+TEST_CASE("Elevated: VPN_ONLY sync with the VPN up does not freeze (two-session WFP writes)") {
+    if (!util::is_process_elevated()) {
+        MESSAGE("Skipping: not elevated.");
+        return;
+    }
+    WSADATA wsa{};
+    REQUIRE(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+
+    WfpFirewall wfp;
+    std::string err;
+    REQUIRE_MESSAGE(wfp.initialize(err), err);
+
+    AdapterInventory inv;
+    auto adapters = inv.scan();
+    // Use any connected adapter as the stand-in "VPN" so dynamic permit filters are created.
+    // Only notepad.exe is locked, so nothing else on the PC is affected.
+    const AdapterInfo* up = nullptr;
+    for (const auto& a : adapters) {
+        if (a.is_up && a.has_ipv4 && a.luid != 0 && !a.guid.empty()) { up = &a; break; }
+    }
+    if (!up) {
+        MESSAGE("Skipping: no connected adapter.");
+        wfp.shutdown(false);
+        WSACleanup();
+        return;
+    }
+
+    ZenithConfig cfg;
+    cfg.settings.protection_enabled = true;
+    AppRule r;
+    r.id = "live_test_notepad_vpn";
+    r.display_name = "Notepad VPN Test";
+    r.match_type = AppMatchType::PORTABLE_PATH;
+    r.pattern = "%WINDIR%\\System32\\notepad.exe";
+    r.action = RuleAction::VPN_ONLY;
+    r.target_adapter.mode = SelectorMode::SPECIFIC_ADAPTER;
+    r.target_adapter.preferred_guid = up->guid;
+    cfg.app_rules.push_back(r);
+
+    for (int round = 0; round < 3; ++round) {
+        const auto t0 = std::chrono::steady_clock::now();
+        REQUIRE_MESSAGE(wfp.sync_rules(cfg, adapters, {}, {}, false, err), err);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK_MESSAGE(ms < 4000, "sync_rules took " << ms << " ms");
+    }
+    auto audit = wfp.audit_active_filters();
+    size_t permits = 0;
+    for (const auto& e : audit) permits += (e.action == "PERMIT");
+    CHECK(permits > 0);                     // dynamic VPN-interface permits exist
+    CHECK(audit.size() == wfp.active_filter_count());
+
+    wfp.shutdown(false);
+    WfpFirewall again;
+    REQUIRE_MESSAGE(again.initialize(err), err);
+    CHECK(again.audit_active_filters().empty()); // nothing left behind after shutdown
+    again.shutdown(false);
+    WSACleanup();
+}
