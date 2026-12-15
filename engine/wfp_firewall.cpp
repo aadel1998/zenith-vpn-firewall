@@ -315,8 +315,8 @@ bool WfpFirewall::add_app_block_filters(
     for (const auto& lp : layers) {
         const std::wstring tag = lp.tag;
 
-        add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_PERMIT,
-                          label + L" [Loopback Permit V4" + tag + L"]", permit_w, persistent, lo_cond, 2);
+        if (!add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_PERMIT,
+                          label + L" [Loopback Permit V4" + tag + L"]", permit_w, persistent, lo_cond, 2)) return false;
 
         if (allow_lan) {
             for (const auto& sub : kLanSubnetsV4) {
@@ -328,21 +328,21 @@ bool WfpFirewall::add_app_block_filters(
                 lan_cond[1].conditionValue.type = FWP_V4_ADDR_MASK;
                 lan_cond[1].conditionValue.v4AddrMask = &lan_sub;
 
-                add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_PERMIT,
-                                  label + L" [LAN Permit V4" + tag + L"]", permit_w, persistent, lan_cond, 2);
+                if (!add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_PERMIT,
+                                  label + L" [LAN Permit V4" + tag + L"]", permit_w, persistent, lan_cond, 2)) return false;
             }
         }
 
         // 2. Block all remaining IPv4 for this App
-        add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_BLOCK,
-                          label + L" [Block V4" + tag + L"]", weight, persistent, blk_cond, 1);
+        if (!add_single_filter(engine, out_ids, *lp.v4, FWP_ACTION_BLOCK,
+                          label + L" [Block V4" + tag + L"]", weight, persistent, blk_cond, 1)) return false;
 
         // 3. IPv6: allow ::1, block external IPv6 if requested
         if (block_ipv6) {
-            add_single_filter(engine, out_ids, *lp.v6, FWP_ACTION_PERMIT,
-                              label + L" [Loopback Permit V6" + tag + L"]", permit_w, persistent, lo6_cond, 2);
-            add_single_filter(engine, out_ids, *lp.v6, FWP_ACTION_BLOCK,
-                              label + L" [Block V6 Leak" + tag + L"]", weight, persistent, blk_cond, 1);
+            if (!add_single_filter(engine, out_ids, *lp.v6, FWP_ACTION_PERMIT,
+                              label + L" [Loopback Permit V6" + tag + L"]", permit_w, persistent, lo6_cond, 2)) return false;
+            if (!add_single_filter(engine, out_ids, *lp.v6, FWP_ACTION_BLOCK,
+                              label + L" [Block V6 Leak" + tag + L"]", weight, persistent, blk_cond, 1)) return false;
         }
     }
 
@@ -575,13 +575,29 @@ bool WfpFirewall::sync_rules(
         return false;
     }
 
+    auto old_blocks = persistent_filter_ids_;
+    auto old_permits = dynamic_filter_ids_;
+    auto abort_blocks = [&]() {
+        FwpmTransactionAbort0(persistent_engine_);
+        persistent_filter_ids_.swap(old_blocks);
+        out_error = "Could not install all app blocks. Previous policy retained.";
+        return false;
+    };
     clear_session_filters(persistent_engine_, persistent_filter_ids_);
 
     if (!config.settings.protection_enabled) {
-        FwpmTransactionCommit0(persistent_engine_);
-        if (FwpmTransactionBegin0(dynamic_engine_, 0) == ERROR_SUCCESS) {
-            clear_session_filters(dynamic_engine_, dynamic_filter_ids_);
-            FwpmTransactionCommit0(dynamic_engine_);
+        if (FwpmTransactionCommit0(persistent_engine_) != ERROR_SUCCESS) return abort_blocks();
+        tx_err = FwpmTransactionBegin0(dynamic_engine_, 0);
+        if (tx_err != ERROR_SUCCESS) {
+            out_error = format_wfp_error(tx_err, "Pause dynamic filters");
+            return false;
+        }
+        clear_session_filters(dynamic_engine_, dynamic_filter_ids_);
+        tx_err = FwpmTransactionCommit0(dynamic_engine_);
+        if (tx_err != ERROR_SUCCESS) {
+            dynamic_filter_ids_.swap(old_permits);
+            out_error = format_wfp_error(tx_err, "Commit paused filters");
+            return false;
         }
         return true;
     }
@@ -659,8 +675,8 @@ bool WfpFirewall::sync_rules(
 
             if (rule.action == RuleAction::BLOCK || rule.action == RuleAction::BLOCK_WAN) {
                 bool allow_lan = (rule.action == RuleAction::BLOCK_WAN) && rule.allow_lan;
-                add_app_block_filters(persistent_engine_, persistent_filter_ids_, wexe, wlabel,
-                                      allow_lan, true, 12, use_persistent_fallback);
+                if (!add_app_block_filters(persistent_engine_, persistent_filter_ids_, wexe, wlabel,
+                                      allow_lan, true, 12, use_persistent_fallback)) return abort_blocks();
                 continue;
             }
 
@@ -675,8 +691,8 @@ bool WfpFirewall::sync_rules(
                 // IPv6 is always part of the fail-closed block. Passing block_ipv6_leak here left
                 // IPv6 wide open over Wi-Fi when the VPN dropped and the user had turned that option off.
                 // The dynamic permit below re-opens IPv6 on the VPN interface only, when allowed.
-                add_app_block_filters(persistent_engine_, persistent_filter_ids_, wexe, wlabel + L" [FailClosed]",
-                                      rule.allow_lan, true, 3, use_persistent_fallback);
+                if (!add_app_block_filters(persistent_engine_, persistent_filter_ids_, wexe, wlabel + L" [FailClosed]",
+                                      rule.allow_lan, true, 3, use_persistent_fallback)) return abort_blocks();
 
                 if (vpn_up) {
                     const uint64_t luid = target->luid;
@@ -707,6 +723,7 @@ bool WfpFirewall::sync_rules(
     DWORD commit_err = FwpmTransactionCommit0(persistent_engine_);
     if (commit_err != ERROR_SUCCESS) {
         FwpmTransactionAbort0(persistent_engine_);
+        persistent_filter_ids_.swap(old_blocks);
         out_error = format_wfp_error(commit_err, "FwpmTransactionCommit0(persistent)");
         return false;
     }
@@ -753,6 +770,7 @@ bool WfpFirewall::sync_rules(
     commit_err = FwpmTransactionCommit0(dynamic_engine_);
     if (commit_err != ERROR_SUCCESS) {
         FwpmTransactionAbort0(dynamic_engine_);
+        dynamic_filter_ids_.swap(old_permits);
         out_error = format_wfp_error(commit_err, "FwpmTransactionCommit0(dynamic)");
         return false;
     }
