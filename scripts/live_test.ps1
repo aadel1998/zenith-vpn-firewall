@@ -1,0 +1,179 @@
+﻿<#
+.SYNOPSIS
+  End-to-end kill-switch test on a real PC: locks Microsoft Edge (and a test "parent" program's
+  children) to the Primary VPN, then checks which public IP each program gets.
+
+.DESCRIPTION
+  While the engine runs, a bug could cut this PC's network, including any AI agent driving the test.
+  So the whole test runs offline from this one script, writes results to a file as it goes, and a
+  watchdog force-stops the engine after -MaxSeconds no matter what.
+
+  Results: build\live_test_result.txt
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\live_test.ps1 -Label vpn_on
+#>
+[CmdletBinding()]
+param(
+    [string]$Label = 'run',
+    [string]$VpnVendorTag = 'expressvpn',
+    [int]$MaxSeconds = 180
+)
+
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot
+$Build = Join-Path $Root 'build'
+$Result = Join-Path $Build 'live_test_result.txt'
+$Engine = Join-Path $Build 'ZenithEngine.exe'
+$Pipe = 'ZenithStudioFirewallIPC'
+
+# Run this script as your normal user. Only the engine runs as admin (one UAC prompt):
+# headless Edge exits silently when started elevated, and real apps run un-elevated anyway.
+
+function Log([string]$line) {
+    $stamp = (Get-Date).ToString('HH:mm:ss')
+    Add-Content -Path $Result -Value "$stamp $line" -Encoding utf8
+}
+
+function Invoke-Rpc([string]$Method, $Params = @{}, [int]$TimeoutMs = 10000) {
+    $req = @{ id = '1'; method = $Method; params = $Params; auth_token = $script:Token } |
+        ConvertTo-Json -Depth 20 -Compress
+    $c = New-Object System.IO.Pipes.NamedPipeClientStream('.', $Pipe, [System.IO.Pipes.PipeDirection]::InOut,
+        [System.IO.Pipes.PipeOptions]::Asynchronous)
+    try {
+        $c.Connect(3000)
+        $body = [Text.Encoding]::UTF8.GetBytes($req)
+        $c.Write([BitConverter]::GetBytes([uint32]$body.Length), 0, 4)
+        $c.Write($body, 0, $body.Length)
+        $c.Flush()
+        $read = {
+            param($n)
+            $buf = New-Object byte[] $n; $got = 0
+            while ($got -lt $n) {
+                $t = $c.ReadAsync($buf, $got, $n - $got)
+                if (-not $t.Wait($TimeoutMs)) { throw "RPC $Method timed out" }
+                if ($t.Result -le 0) { throw "RPC ${Method}: pipe closed" }
+                $got += $t.Result
+            }
+            , $buf
+        }
+        $hdr = & $read 4
+        $len = [BitConverter]::ToUInt32($hdr, 0)
+        $payload = & $read $len
+        return ([Text.Encoding]::UTF8.GetString($payload) | ConvertFrom-Json)
+    } finally {
+        $c.Dispose()
+    }
+}
+
+function Get-PublicIp([scriptblock]$Fetch) {
+    try { $ip = (& $Fetch | Out-String).Trim() } catch { $ip = '' }
+    if ($ip -match '^\d{1,3}(\.\d{1,3}){3}$') { return $ip }
+    return 'NO_INTERNET'
+}
+
+function Probe([string]$Phase) {
+    $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+    $prof = Join-Path $env:TEMP 'zenith_live_edge_profile'
+    $dom = Join-Path $env:TEMP 'zenith_live_edge.txt'
+    $edgeIp = Get-PublicIp {
+        Remove-Item $dom -ErrorAction SilentlyContinue
+        $p = Start-Process $edge -ArgumentList @('--headless=new', '--disable-gpu', '--no-first-run',
+            "--user-data-dir=$prof", '--timeout=10000', '--dump-dom', 'https://api.ipify.org') `
+            -RedirectStandardOutput $dom -RedirectStandardError "$dom.err" -PassThru -WindowStyle Hidden
+        if (-not $p.WaitForExit(25000)) { $p.Kill() }
+        $t = Get-Content $dom -Raw -ErrorAction SilentlyContinue
+        if ($t -match '(\d{1,3}(\.\d{1,3}){3})') { $Matches[1] }
+    }
+    $childIp = Get-PublicIp { & $script:Parent /c 'curl.exe -s -m 10 https://api.ipify.org' }
+    $curlIp = Get-PublicIp { & curl.exe -s -m 10 https://api.ipify.org }
+    $psIp = Get-PublicIp { Invoke-RestMethod https://api.ipify.org -TimeoutSec 10 }
+    Log ("[{0}] edge(locked)={1} | child_of_locked={2} | curl(free)={3} | powershell(free)={4}" -f `
+        $Phase, $edgeIp, $childIp, $curlIp, $psIp)
+}
+
+# --- Start --------------------------------------------------------------------------------------
+Remove-Item $Result -Force -ErrorAction SilentlyContinue
+Set-Content -Path $Result -Value "Zenith live test '$Label' $(Get-Date -Format s)" -Encoding utf8
+
+if (Get-Process ZenithEngine -ErrorAction SilentlyContinue) {
+    Log 'ABORT: ZenithEngine.exe is already running. Close it first.'
+    exit 2
+}
+
+$script:Parent = Join-Path $Build 'zparent.exe'
+Copy-Item "$env:SystemRoot\System32\cmd.exe" $script:Parent -Force
+
+$adapters = Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { "$($_.Name)[$($_.ifIndex)]" }
+Log ("adapters up: " + ($adapters -join ', '))
+Probe 'before_engine'
+
+$raw = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($raw)
+$script:Token = ($raw | ForEach-Object { $_.ToString('x2') }) -join ''
+$tokFile = Join-Path $env:TEMP "zenith_live_$PID.tok"
+Set-Content $tokFile $script:Token -NoNewline -Encoding ascii
+
+$exitCode = 0
+try {
+    # One elevated cmd starts the engine and is also the watchdog: after MaxSeconds it force-stops
+    # the engine, even if this script, PowerShell or the network freezes.
+    $launch = "start `"`" /b `"$Engine`" --token-file `"$tokFile`" & timeout /t $MaxSeconds /nobreak >nul & taskkill /F /IM ZenithEngine.exe"
+    $script:Dog = Start-Process cmd.exe -ArgumentList '/c', $launch -Verb RunAs -WorkingDirectory $Build -WindowStyle Hidden -PassThru
+    Log "engine started as admin; watchdog force-stops it after $MaxSeconds s"
+    $up = $false
+    for ($i = 0; $i -lt 60; $i++) { if (Test-Path "\\.\pipe\$Pipe") { $up = $true; break }; Start-Sleep 1 }
+    if (-not $up) { throw 'engine pipe never came up' }
+    Start-Sleep 2
+
+    $snap = Invoke-Rpc 'get_snapshot'
+    $settings = $snap.result.config.settings
+    $settings.primary_vpn = @{ mode = 'SPECIFIC_ADAPTER'; vendor_tag = $VpnVendorTag; description_pattern = '';
+                               alias_pattern = ''; preferred_guid = '' }
+    $r = Invoke-Rpc 'set_settings' @{ settings = $settings }; Log "set_settings ok=$($r.ok) $($r.error)"
+
+    $sel = @{ mode = 'PRIMARY_VPN'; vendor_tag = ''; description_pattern = ''; alias_pattern = ''; preferred_guid = '' }
+    $common = @{ enabled = $true; action = 'VPN_ONLY'; target_adapter = $sel; allow_lan = $true; block_ipv6_leak = $true;
+                 force_vpn_dns = $true; kill_existing_on_drop = $true; include_children = $true }
+    $edgeRule = $common.Clone()
+    $edgeRule += @{ id = 'live_test_edge'; display_name = 'Edge (live test)'; match_type = 'FOLDER_TREE';
+                    pattern = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\*"; raw_path_hint = '' }
+    $parentRule = $common.Clone()
+    $parentRule += @{ id = 'live_test_parent'; display_name = 'Locked parent (live test)'; match_type = 'EXACT_PATH';
+                      pattern = $script:Parent; raw_path_hint = $script:Parent }
+    foreach ($rule in @($edgeRule, $parentRule)) {
+        $r = Invoke-Rpc 'upsert_app_rule' @{ rule = $rule } -TimeoutMs 20000
+        Log "add rule $($rule.id) ok=$($r.ok) $($r.error)"
+    }
+    Start-Sleep 4
+
+    $st = (Invoke-Rpc 'get_snapshot').result.status
+    Log ("engine: elevated={0} wfp={1} divert={2} filters={3} primary='{4}' vpn_up={5} err='{6}'" -f `
+        $st.is_elevated, $st.wfp_active, $st.divert_active, $st.wfp_filter_count, $st.active_primary_vpn_name,
+        $st.active_primary_vpn_up, $st.last_error)
+
+    Probe 'engine_on'
+
+    $st = (Invoke-Rpc 'get_snapshot').result.status
+    Log ("after probe: rpc_alive=yes routed_pkts={0} blocked_pkts={1}" -f $st.total_vpn_routed_packets, $st.total_blocked_packets)
+
+    foreach ($id in 'live_test_edge', 'live_test_parent') {
+        try { $null = Invoke-Rpc 'delete_app_rule' @{ id = $id } -TimeoutMs 20000 } catch { Log "delete $id failed: $_" }
+    }
+    try { $null = Invoke-Rpc 'shutdown_engine' } catch { Log "shutdown rpc failed: $_" }
+} catch {
+    Log "ERROR: $_"
+    $exitCode = 1
+} finally {
+    for ($i = 0; $i -lt 15 -and (Get-Process ZenithEngine -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+    if (Get-Process ZenithEngine -ErrorAction SilentlyContinue) {
+        Log 'engine did not stop in 15 s: waiting for the watchdog to force-stop it'
+        if ($script:Dog) { $script:Dog.WaitForExit(($MaxSeconds + 10) * 1000) | Out-Null }
+        $exitCode = 1
+    }
+    Log ("engine still running: " + [bool](Get-Process ZenithEngine -ErrorAction SilentlyContinue))
+    Remove-Item $tokFile -ErrorAction SilentlyContinue
+    Probe 'after_engine'
+    Log "done exit=$exitCode"
+}
+exit $exitCode
