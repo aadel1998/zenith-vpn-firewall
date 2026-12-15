@@ -92,6 +92,7 @@ export const AppRulesView: React.FC<Props> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [pickerTab, setPickerTab] = useState<'RUNNING' | 'INSTALLED' | 'CUSTOM'>('RUNNING');
   const [discovered, setDiscovered] = useState<DiscoveredApp[]>([]);
+  const [scanFailed, setScanFailed] = useState(false);
   const [loadingApps, setLoadingApps] = useState(false);
   const [appSearch, setAppSearch] = useState('');
 
@@ -134,10 +135,14 @@ export const AppRulesView: React.FC<Props> = ({
     setAppSearch('');
 
     if (bridge.isWebView()) {
+      setScanFailed(false);
       setLoadingApps(true);
       try {
         const list = await bridge.listApps(true);
         setDiscovered(list);
+      } catch {
+        setDiscovered([]);
+        setScanFailed(true);
       } finally {
         setLoadingApps(false);
       }
@@ -568,7 +573,7 @@ export const AppRulesView: React.FC<Props> = ({
                 <div className="relative">
                   <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
-                    value={appSearch}
+                    aria-label="Search applications" autoFocus value={appSearch}
                     onChange={(e) => setAppSearch(e.target.value)}
                     placeholder="Search apps..."
                     className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
@@ -577,6 +582,8 @@ export const AppRulesView: React.FC<Props> = ({
                 <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
                   {loadingApps ? (
                     <div className="py-10 text-center text-xs text-slate-400">Scanning applications...</div>
+                  ) : scanFailed ? (
+                    <p role="alert">Unable to list apps. Check the engine or browse for a file.</p>
                   ) : filteredDiscovered.length === 0 ? (
                     <div className="py-10 text-center text-xs text-slate-500">No matches. Use Browse .exe or Rule Config.</div>
                   ) : (

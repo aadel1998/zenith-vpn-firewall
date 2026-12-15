@@ -81,7 +81,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
         <h2 className="text-base font-bold text-white">Websites & IP Routing</h2>
         <InfoTip
           side="bottom"
-          text="Uses tunnel-bound DNS + TLS ClientHello SNI & HTTP Host inspection so specific domains route through your chosen VPN (and block if offline) even on shared CDN IPs."
+          text="Matches website names when visible. Lock the entire browser for stronger protection."
         />
       </div>
 
@@ -93,7 +93,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end">
           <div className="lg:col-span-5">
             <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-              Domains, Wildcards, or CIDRs (paste many, one per line or comma-separated)
+              Websites, wildcards or IP ranges (paste many, one per line or comma-separated)
             </label>
             <textarea
               value={domainInput}
@@ -178,7 +178,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
               </button>
             </Tooltip>
 
-            <Tooltip content="Blocks QUIC UDP/443 fallback so browsers use TLS/TCP where SNI accurately identifies every site">
+            <Tooltip content="Restrict some browser connections to improve website matching">
               <button
                 type="button"
                 onClick={() => setBlockQuic(!blockQuic)}
@@ -188,7 +188,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
                     : 'bg-slate-950 text-slate-400 border-slate-800'
                 }`}
               >
-                <Shield className="w-3 h-3" /> Strict SNI
+                <Shield className="w-3 h-3" /> Improve matching
               </button>
             </Tooltip>
           </div>
