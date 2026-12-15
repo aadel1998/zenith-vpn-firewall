@@ -18,6 +18,8 @@ jobs:
           cache-dependency-path: ui_web/package-lock.json
       - run: npm ci
         working-directory: ui_web
+      - run: ./tests/test_vpn_monitor.ps1
+        shell: powershell
       - run: node ui_web/test-bridge.mjs
       - run: node ui_web/test-poll.mjs
       - run: npm --prefix ui_web run build
