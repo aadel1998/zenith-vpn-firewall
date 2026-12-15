@@ -164,7 +164,10 @@ public:
             divert_.reset();
         }
 
-        bool preserve_boot = rule_engine_.get_config().settings.boot_time_kill_switch && !portable_mode_;
+        // Service mode keeps the kill-switch blocks over a restart (Windows shutdown stops the
+        // service too), so locked apps can't reach the internet before the service is back up.
+        // Uninstalling the service clears them.
+        bool preserve_boot = !portable_mode_ && !purge_on_stop_.load();
         wfp_.shutdown(preserve_boot);
         route_mgr_.cleanup_transient_routes();
 
@@ -172,6 +175,25 @@ public:
             WSACleanup();
             wsa_started_ = false;
         }
+    }
+
+    // Brings WFP + WinDivert back after a failed hand-over to the service.
+    void restart_enforcement() {
+        if (!util::is_process_elevated()) return;
+        std::string err;
+        if (!wfp_.initialize(err)) set_last_error("WFP Init Warning: " + err);
+        if (!divert_) {
+            divert_ = std::make_unique<DivertEngine>(
+                rule_engine_, proc_resolver_, route_mgr_, domain_cache_,
+                [this](const FlowEvent& fe) { push_flow_event(fe); });
+            std::string div_err;
+            if (!divert_->start(div_err)) {
+                set_last_error("WinDivert Warning: " + div_err);
+                divert_.reset();
+            }
+        }
+        rules_dirty_.store(true);
+        reconcile_now(true);
     }
 
     void request_stop() {
@@ -369,6 +391,9 @@ private:
             }
 
             std::string sync_err;
+            // In service mode the block filters are saved by Windows (persistent), so they are
+            // in force from the moment the PC starts, before the service and before any app.
+            if (!portable_mode_) cfg.settings.boot_time_kill_switch = true;
             if (!wfp_.sync_rules(cfg, scanned, running_exes, blocked_domain_ips,
                                  divert_ && divert_->is_running(), sync_err)) {
                 set_last_error(sync_err);
@@ -691,15 +716,37 @@ private:
                 wchar_t exe_buf[MAX_PATH * 2]{};
                 GetModuleFileNameW(nullptr, exe_buf, MAX_PATH * 2);
                 std::string err;
+
+                // The service reads %ProgramData%\ZenithStudio\config.json, not the portable
+                // data\config.json. Hand the current rules over, or the service starts with none.
+                if (portable_mode_) {
+                    ConfigStore service_store(false);
+                    if (!service_store.save(rule_engine_.get_config(), err)) {
+                        resp.error = "Could not copy rules for the service: " + err;
+                        return resp;
+                    }
+                    // Release WFP and WinDivert first. Both engines share one WFP provider, so
+                    // stopping this engine AFTER the service started would delete the service's
+                    // filters. The gap is the second or two the service needs to start.
+                    if (divert_) { divert_->stop(); divert_.reset(); }
+                    wfp_.shutdown(false);
+                }
+
                 if (!ServiceInstaller::install_and_start(exe_buf, err)) {
+                    if (portable_mode_) restart_enforcement();
                     resp.error = err;
                     return resp;
                 }
                 resp.result = nlohmann::json{{"status", build_status()}};
                 resp.ok = true;
+                // The service is now the engine; the UI reconnects to it on its next call.
+                if (portable_mode_) request_stop();
             } else if (req.method == "uninstall_service") {
                 std::string err;
+                // Uninstalling must not leave boot-time block filters behind.
+                purge_on_stop_.store(true);
                 if (!ServiceInstaller::stop_and_uninstall(err)) {
+                    purge_on_stop_.store(false);
                     resp.error = err;
                     return resp;
                 }
@@ -844,6 +891,7 @@ private:
     uint64_t next_event_id_ = 1;
 
     std::mutex rpc_mu_;
+    std::atomic<bool> purge_on_stop_{false};
 
     std::mutex clients_mu_;
     std::set<HANDLE> client_pipes_;
@@ -965,6 +1013,12 @@ int wmain(int argc, wchar_t* argv[]) {
         if (!zenith::ServiceInstaller::stop_and_uninstall(err)) {
             fwprintf(stderr, L"Uninstall service failed: %S\n", err.c_str());
             return 1;
+        }
+        // The service kept its boot-time blocks when it stopped; remove them now.
+        {
+            zenith::WfpFirewall cleanup;
+            std::string werr;
+            if (cleanup.initialize(werr)) cleanup.shutdown(false); // initialize() sweeps old filters
         }
         wprintf(L"ZenithFirewallService stopped and uninstalled.\n");
         return 0;

@@ -130,6 +130,12 @@ bool ServiceInstaller::stop_and_uninstall(std::string& out_error) {
         return false;
     }
 
+    // Mark for deletion BEFORE stopping. When this runs inside the service itself (Uninstall from
+    // the app's Settings), the process ends as soon as the service stops, so a DeleteService
+    // after the stop never ran and the service stayed installed.
+    BOOL ok = DeleteService(svc);
+    DWORD err = GetLastError();
+
     SERVICE_STATUS status{};
     ControlService(svc, SERVICE_CONTROL_STOP, &status);
     for (int i = 0; i < 40; ++i) {
@@ -141,8 +147,6 @@ bool ServiceInstaller::stop_and_uninstall(std::string& out_error) {
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
 
-    BOOL ok = DeleteService(svc);
-    DWORD err = GetLastError();
     CloseServiceHandle(svc);
     CloseServiceHandle(scm);
     if (!ok && err != ERROR_SERVICE_MARKED_FOR_DELETE) {

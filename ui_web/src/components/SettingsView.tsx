@@ -193,7 +193,7 @@ export const SettingsView: React.FC<Props> = ({
             <div className="text-xs font-bold text-cyan-300 uppercase tracking-wider flex items-center gap-2">
               <Server className="w-4 h-4" /> Background Service
             </div>
-            <InfoTip text="Optional: installs ZenithFirewallService as an automatic LocalSystem Windows Service for UAC-free UI launch and boot protection." />
+            <InfoTip text="Keeps your rules on all the time: after a restart, and when this window is closed. Locked apps are blocked from the moment Windows starts, until their VPN is up. Your current rules move to the service. Uninstall the service before you delete or move this folder." />
           </div>
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs text-slate-300">
