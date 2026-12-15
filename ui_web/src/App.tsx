@@ -106,14 +106,16 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    loadSnapshot();
+    let busy = true;
+    void loadSnapshot().finally(() => { busy = false; });
     const timer = setInterval(async () => {
-      if (!bridge.isWebView()) return;
-      if (!connectedRef.current) {
-        await loadSnapshot();
-        return;
-      }
+      if (busy || !bridge.isWebView()) return;
+      busy = true;
       try {
+        if (!connectedRef.current) {
+          await loadSnapshot();
+          return;
+        }
         const res = await bridge.getEvents(lastEventIdRef.current);
         setStatus(res.status);
         setConfig(res.config);
@@ -128,6 +130,8 @@ export function App() {
       } catch {
         connectedRef.current = false;
         setStatus((prev) => ({ ...prev, engine_connected: false }));
+      } finally {
+        busy = false;
       }
     }, 600);
     return () => clearInterval(timer);
