@@ -7,7 +7,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
-#include <thread>
+#include <chrono>
 
 #include "win_helpers.hpp"
 
@@ -158,6 +158,8 @@ WebViewBridge::~WebViewBridge() {
 void WebViewBridge::shutdown() {
     closing_.store(true);
     ready_.store(false);
+    // Join before releasing the objects captured by outstanding host requests.
+    workers_.clear();
     if (webview_) {
         webview_->Release();
         webview_ = nullptr;
@@ -220,7 +222,8 @@ bool WebViewBridge::initialize(const std::wstring& dev_url) {
                             if (FAILED(args->get_Source(&source)) || !source) return S_OK;
                             const std::wstring page(source);
                             CoTaskMemFree(source);
-                            if (dev_url_.empty() && page != L"https://zenith.local/index.html") return S_OK;
+                            const auto expected = dev_url_.empty() ? L"https://zenith.local/index.html" : dev_url_;
+                            if (page != expected) return S_OK;
                             if (SUCCEEDED(args->get_WebMessageAsJson(&json_raw)) && json_raw) {
                                 on_web_message(json_raw);
                                 CoTaskMemFree(json_raw);
@@ -370,7 +373,11 @@ void WebViewBridge::on_web_message(const std::wstring& json_msg) try {
     }
 
     // Offload IPC / Diagnostics / Icon extraction / Elevation wait to worker thread so UI stays 60fps
-    std::thread([this, msg_id, kind, method, params]() {
+    if (closing_.load()) return;
+    std::erase_if(workers_, [](auto& job) {
+        return job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+    workers_.push_back(std::async(std::launch::async, [this, msg_id, kind, method, params]() {
         try {
         nlohmann::json reply;
         reply["id"] = msg_id;
@@ -389,7 +396,7 @@ void WebViewBridge::on_web_message(const std::wstring& json_msg) try {
         } catch (const std::exception&) {
             post_json_to_ui(nlohmann::json{{"id", msg_id}, {"ok", false}, {"error", "Request failed"}}.dump());
         }
-    }).detach();
+    }));
 } catch (const std::exception&) {
     OutputDebugStringW(L"Zenith: rejected invalid WebView request");
 }

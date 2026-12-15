@@ -165,6 +165,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
         size_t start = dev_pos + 10;
         size_t end = cmd.find(L' ', start);
         dev_url = cmd.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+        // Development pages receive native privileges. Accept only a loopback Vite origin.
+        const auto port = dev_url.find_last_of(L':');
+        if (dev_url.ends_with(L"/")) dev_url.pop_back();
+        if ((!dev_url.starts_with(L"http://localhost:") && !dev_url.starts_with(L"http://127.0.0.1:")) ||
+            port != dev_url.find(L':', 5) || port + 1 >= dev_url.size() ||
+            dev_url.find_first_not_of(L"0123456789", port + 1) != std::wstring::npos) {
+            dev_url.clear();
+        } else {
+            dev_url += L"/";
+        }
     }
 
     WNDCLASSEXW wc{};
