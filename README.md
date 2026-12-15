@@ -30,7 +30,7 @@ Zenith lets you pick **any VPN or network adapter installed on your Windows syst
 
 ```mermaid
 flowchart TD
-    UI["ZenithStudio.exe (Un-elevated Win32 + Edge WebView2 React UI)"] <-->|"Length-Prefixed JSON-RPC over Named Pipe"| Core["ZenithEngine.exe (Elevated LocalSystem / Admin Engine)"]
+    UI["ZenithVPN.exe (Un-elevated Win32 + Edge WebView2 React UI)"] <-->|"Length-Prefixed JSON-RPC over Named Pipe"| Core["ZenithEngine.exe (Elevated LocalSystem / Admin Engine)"]
 
     subgraph Kernel["Windows 10/11 Kernel & Network Stack"]
         WFP["Windows Filtering Platform (Fwpuclnt.dll / BFE)"]
@@ -49,9 +49,9 @@ Read the full deep dive in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Quick Start (Portable Distribution)
 
-1. Download or build the portable release (`dist/ZenithStudio-Portable-win64.zip`).
+1. Download or build the portable release (`dist/ZenithVPN-Portable-win64.zip`).
 2. Extract anywhere on any Windows 10/11 (x64) PC (Desktop, USB drive, etc.).
-3. Run `ZenithStudio.exe` and accept the **Administrator (UAC)** prompt so `ZenithEngine.exe` can manage Windows WFP filters and load `WinDivert64.sys`.
+3. Run `ZenithVPN.exe` and accept the **Administrator (UAC)** prompt so `ZenithEngine.exe` can manage Windows WFP filters and load `WinDivert64.sys`.
 4. Select your **Primary VPN**, then add Applications or Websites with **VPN Only (Strict Kill Switch)**.
 
 See [docs/USER_GUIDE.md](docs/USER_GUIDE.md) and [docs/PORTABILITY_AND_DEPLOYMENT.md](docs/PORTABILITY_AND_DEPLOYMENT.md).
@@ -77,8 +77,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_all.ps1
 ```
 
 Outputs are generated in:
-- `dist\ZenithStudio-Portable-win64\`
-- `dist\ZenithStudio-Portable-win64.zip`
+- `dist\ZenithVPN-Portable-win64\`
+- `dist\ZenithVPN-Portable-win64.zip`
 
 ---
 
@@ -98,7 +98,7 @@ Outputs are generated in:
 | --- | --- |
 | `shared/` | Shared IPC JSON-RPC protocol, portable rule models, and Win32 UTF-8/path helpers |
 | `engine/` | C++20 privileged core (`ZenithEngine.exe`): WFP, WinDivert, IOCP proxy, DNS/SNI, adapter discovery |
-| `ui_host/` | Un-elevated Win32 + WebView2 desktop shell (`ZenithStudio.exe`), WIC icon extractor, tray & pipe client |
+| `ui_host/` | Un-elevated Win32 + WebView2 desktop shell (`ZenithVPN.exe`), WIC icon extractor, tray & pipe client |
 | `ui_web/` | React 19 + TypeScript + Tailwind CSS frontend UI |
 | `tests/` | `doctest` unit & live integration tests |
 | `scripts/` | Dependency downloader, build orchestrator, icon generator, portable packager |

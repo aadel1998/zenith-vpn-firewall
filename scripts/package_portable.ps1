@@ -6,11 +6,11 @@ $Root = Split-Path -Parent $PSScriptRoot
 $BuildDir = Join-Path $Root "build"
 $UiDist = Join-Path $Root "ui_web\dist"
 $DistRoot = Join-Path $Root "dist"
-$PortableDir = Join-Path $DistRoot "ZenithStudio-Portable-win64"
-$ZipOut = Join-Path $DistRoot "ZenithStudio-Portable-win64.zip"
+$PortableDir = Join-Path $DistRoot "ZenithVPN-Portable-win64"
+$ZipOut = Join-Path $DistRoot "ZenithVPN-Portable-win64.zip"
 
-if (-not (Test-Path (Join-Path $BuildDir "ZenithStudio.exe"))) {
-    throw "ZenithStudio.exe not found in $BuildDir"
+if (-not (Test-Path (Join-Path $BuildDir "ZenithVPN.exe"))) {
+    throw "ZenithVPN.exe not found in $BuildDir"
 }
 if (-not (Test-Path (Join-Path $BuildDir "ZenithEngine.exe"))) {
     throw "ZenithEngine.exe not found in $BuildDir"
@@ -24,7 +24,7 @@ New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PortableDir "ui") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PortableDir "data") | Out-Null
 
-Copy-Item (Join-Path $BuildDir "ZenithStudio.exe") $PortableDir -Force
+Copy-Item (Join-Path $BuildDir "ZenithVPN.exe") $PortableDir -Force
 Copy-Item (Join-Path $BuildDir "ZenithEngine.exe") $PortableDir -Force
 Copy-Item (Join-Path $Root "third_party\windivert\x64\WinDivert.dll") $PortableDir -Force
 Copy-Item (Join-Path $Root "third_party\windivert\x64\WinDivert64.sys") $PortableDir -Force
@@ -35,7 +35,7 @@ Zenith VPN Firewall - Portable Windows 10/11 (x64)
 ==================================================
 
 1. Copy this entire folder anywhere (USB drive, Desktop, or another Windows 10/11 x64 PC).
-2. Double-click ZenithStudio.exe.
+2. Double-click ZenithVPN.exe.
 3. Accept the Administrator (UAC) prompt so ZenithEngine.exe can activate Windows Filtering
    Platform (WFP) Kill Switch rules and signed WinDivert packet routing.
 4. Select your Primary VPN (or assign different VPNs per app/website):

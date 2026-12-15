@@ -123,7 +123,7 @@ bool PipeClient::launch_elevated_engine(std::string& out_error) {
     std::filesystem::path engine_exe = exe_dir / L"ZenithEngine.exe";
     std::error_code ec;
     if (!std::filesystem::exists(engine_exe, ec)) {
-        out_error = "ZenithEngine.exe not found next to ZenithStudio.exe";
+        out_error = "ZenithEngine.exe not found next to ZenithVPN.exe";
         return false;
     }
 

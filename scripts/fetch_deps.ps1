@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Downloads and verifies third-party SDKs/binaries required to build Zenith Studio.
+    Downloads and verifies third-party SDKs/binaries required to build Zenith VPN.
     All assets remain local inside third_party/ so builds are reproducible.
 #>
 [CmdletBinding()]

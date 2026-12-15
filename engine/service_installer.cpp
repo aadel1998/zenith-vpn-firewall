@@ -74,7 +74,7 @@ bool ServiceInstaller::install_and_start(const std::wstring& exe_path, std::stri
 
     SERVICE_DESCRIPTIONW desc{};
     desc.lpDescription = const_cast<wchar_t*>(
-        L"Provides kernel WFP kill-switch and per-app/per-website VPN routing for Zenith Studio.");
+        L"Provides kernel WFP kill-switch and per-app/per-website VPN routing for Zenith VPN.");
     ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &desc);
 
     // Auto-restart if terminated unexpectedly

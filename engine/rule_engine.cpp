@@ -176,7 +176,7 @@ bool RuleEngine::is_protected_vpn_infrastructure(const std::string& exe_path, co
 
     // Never block ourselves or core VPN tunnel clients so VPN handshakes & keepalives never deadlock!
     static constexpr const char* kProtectedNames[] = {
-        "zenithengine.exe", "zenithservice.exe", "zenithstudio.exe",
+        "zenithengine.exe", "zenithservice.exe", "zenithstudio.exe", "zenithvpn.exe",
         "expressvpnd.exe", "expressvpn.exe", "expressvpn-tun.exe", "openvpn.exe",
         "windscribeservice.exe", "windscribe.exe", "windscribewstunnel.exe", "windscribeopenvpn.exe",
         "wireguard.exe", "wg.exe", "tailscaled.exe", "tailscale-ipn.exe",

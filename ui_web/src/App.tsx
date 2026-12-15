@@ -232,7 +232,7 @@ export function App() {
                 text={
                   bridge.isWebView()
                     ? 'ZenithEngine.exe needs Administrator elevation to enforce WFP Kill Switch and WinDivert routing.'
-                    : 'Open ZenithStudio.exe for live Windows adapter discovery and kernel firewall control.'
+                    : 'Open ZenithVPN.exe for live Windows adapter discovery and kernel firewall control.'
                 }
               />
             </div>

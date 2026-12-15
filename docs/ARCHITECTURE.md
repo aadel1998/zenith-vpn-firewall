@@ -12,7 +12,7 @@
 ## 1. Privilege Separation & IPC
 
 Zenith separates UI presentation from kernel enforcement:
-- **`ZenithStudio.exe` (Un-elevated User Process)**: Hosts Microsoft Edge WebView2 (`WebView2LoaderStatic.lib`), extracts native `.exe` icons via Windows Imaging Component (`wincodec`), handles native file/folder dialogs (`IFileDialog` / `GetOpenFileNameW`), and runs the system tray icon.
+- **`ZenithVPN.exe` (Un-elevated User Process)**: Hosts Microsoft Edge WebView2 (`WebView2LoaderStatic.lib`), extracts native `.exe` icons via Windows Imaging Component (`wincodec`), handles native file/folder dialogs (`IFileDialog` / `GetOpenFileNameW`), and runs the system tray icon.
 - **`ZenithEngine.exe` (Elevated Admin or `LocalSystem` Service)**: Manages Windows Filtering Platform (`Fwpuclnt.dll`), WinDivert (`WinDivert64.sys`), Winsock `IP_UNICAST_IF` upstream sockets, and `config.json` persistence.
 - **IPC Transport**: Length-prefixed UTF-8 JSON-RPC over `\\.\pipe\ZenithStudioFirewallIPC` created with `PIPE_REJECT_REMOTE_CLIENTS` and a 256-bit `BCryptGenRandom` session token in portable mode.
 
