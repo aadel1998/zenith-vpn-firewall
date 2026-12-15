@@ -193,6 +193,12 @@ TEST_CASE("Folder tree and wildcard matching") {
     CHECK(ev_other.action == RuleAction::ALLOW);
 }
 
+TEST_CASE("Kernel and packet folder matches require a directory boundary") {
+    CHECK(RuleEngine::in_folder("c:\\ide\\bin\\helper.exe", "c:\\ide"));
+    CHECK_FALSE(RuleEngine::in_folder("c:\\ide-backup\\app.exe", "c:\\ide"));
+    CHECK_FALSE(RuleEngine::in_folder("c:\\ide.exe", ""));
+}
+
 TEST_CASE("Renamed programs outside install folders are not treated as VPN clients") {
     RuleEngine eng;
     ZenithConfig cfg;

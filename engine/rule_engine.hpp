@@ -70,6 +70,10 @@ public:
     static bool is_loopback_v4(uint32_t ip_net);
     static bool is_known_doh_resolver_v4(uint32_t ip_net);
     static bool is_protected_vpn_infrastructure(const std::string& exe_path, const std::string& process_name);
+    static bool in_folder(const std::string& path, const std::string& folder) {
+        return !folder.empty() && path.rfind(folder, 0) == 0 &&
+               (path.size() == folder.size() || path[folder.size()] == '\\');
+    }
     static bool wildcard_match_ci(const std::string& pattern, const std::string& text);
 
     // Interactive prompt management

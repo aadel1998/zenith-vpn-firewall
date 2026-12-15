@@ -638,7 +638,7 @@ bool WfpFirewall::sync_rules(
             } else if (rule.match_type == AppMatchType::FOLDER_TREE) {
                 std::string pref = util::to_lower_ascii(util::expand_portable_path(rule.pattern));
                 while (!pref.empty() && (pref.back() == '*' || pref.back() == '\\')) pref.pop_back();
-                match = !pref.empty() && exe_lower.rfind(pref, 0) == 0;
+                match = RuleEngine::in_folder(exe_lower, pref);
             }
             if (match) candidate_paths.push_back(dyn_exe);
         }

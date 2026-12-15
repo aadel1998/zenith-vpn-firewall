@@ -63,11 +63,7 @@ bool matches_app_rule(const AppRule& r, const std::string& exe_lower, const std:
             while (!prefix.empty() && (prefix.back() == '*' || prefix.back() == '\\')) {
                 prefix.pop_back();
             }
-            if (prefix.empty()) return false;
-            if (exe_lower.rfind(prefix, 0) == 0) {
-                return exe_lower.size() == prefix.size() || exe_lower[prefix.size()] == '\\';
-            }
-            return false;
+            return RuleEngine::in_folder(exe_lower, prefix);
         }
         case AppMatchType::PROCESS_NAME: {
             if (proc_lower.empty()) return false;
