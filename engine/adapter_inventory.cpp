@@ -2,6 +2,7 @@
 
 #include <ras.h>
 #include <raserror.h>
+#include <tlhelp32.h>
 #include <algorithm>
 #include <cstring>
 #include <unordered_map>
@@ -101,6 +102,47 @@ static constexpr VendorRule kVendorRules[] = {
     {"wan miniport (ip", "virtual_other", "WAN Miniport (IP)", AdapterCategory::VIRTUAL_OTHER},
     {"wan miniport (pppoe)", "virtual_other", "WAN Miniport (PPPoE)", AdapterCategory::VIRTUAL_OTHER},
 };
+
+bool is_generic_tunnel_tag(const std::string& tag) {
+    return tag == "openvpn" || tag == "wireguard" || tag == "wintun" || tag == "vpn_generic";
+}
+
+// Tunnel programs that VPN apps ship and start for each connection.
+bool is_tunnel_helper_name(const std::string& base_lower) {
+    if (base_lower.rfind("openvpn", 0) == 0) return true;   // openvpn.exe, openvpn-*.exe
+    if (base_lower.rfind("wireguard", 0) == 0) return true; // wireguard.exe, wireguard-go.exe
+    if (base_lower.rfind("wg", 0) == 0) return true;        // wg.exe, wgservice.exe
+    if (base_lower.rfind("amneziawg", 0) == 0) return true;
+    if (base_lower.find("tunnel") != std::string::npos) return true;
+    return false;
+}
+
+// Vendor tags of VPN apps whose tunnel program is running right now. Needs to run elevated
+// to read the path of tunnel programs started by a VPN service.
+std::vector<std::string> running_tunnel_owner_vendors() {
+    std::vector<std::string> out;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return out;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            const std::string base = util::to_lower_ascii(util::wide_to_utf8(pe.szExeFile));
+            if (!is_tunnel_helper_name(base)) continue;
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+            if (!h) continue;
+            wchar_t buf[MAX_PATH * 2]{};
+            DWORD len = static_cast<DWORD>(std::size(buf));
+            if (QueryFullProcessImageNameW(h, 0, buf, &len)) {
+                std::string vendor = AdapterInventory::vendor_from_process_path(util::wide_to_utf8(buf));
+                if (!vendor.empty() && std::find(out.begin(), out.end(), vendor) == out.end()) out.push_back(vendor);
+            }
+            CloseHandle(h);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return out;
+}
 
 void scan_installed_vpn_clients(std::vector<AdapterInfo>& out_adapters,
                                 const std::unordered_set<std::string>& present_vendors) {
@@ -211,6 +253,46 @@ void scan_ras_vpn_entries(std::vector<AdapterInfo>& out_adapters) {
 
 AdapterInventory::~AdapterInventory() {
     stop_watching();
+}
+
+std::string AdapterInventory::vendor_from_process_path(const std::string& exe_path) {
+    std::string p = util::to_lower_ascii(exe_path);
+    std::replace(p.begin(), p.end(), '/', '\\');
+    // Only commercial VPN apps: a plain OpenVPN / WireGuard install says nothing about who owns it.
+    for (const auto& rule : kVendorRules) {
+        if (rule.category != AdapterCategory::VPN_COMMERCIAL) continue;
+        if (contains_ci(p, rule.needle)) return rule.vendor_tag;
+    }
+    return {};
+}
+
+int AdapterInventory::attribute_generic_tunnels(std::vector<AdapterInfo>& adapters,
+                                                const std::vector<std::string>& tunnel_owner_vendors) {
+    // Drop vendors whose own (clearly named) adapter is already up: that adapter is theirs.
+    std::vector<std::string> owners;
+    for (const auto& v : tunnel_owner_vendors) {
+        bool has_own = false;
+        for (const auto& a : adapters) has_own |= (a.is_up && a.vendor_tag == v);
+        if (!has_own && std::find(owners.begin(), owners.end(), v) == owners.end()) owners.push_back(v);
+    }
+    // Two VPN apps tunnelling at once: we can't tell which adapter is whose, so guess nothing.
+    if (owners.size() != 1) return 0;
+    const std::string& vendor = owners.front();
+
+    const char* label = vendor.c_str();
+    for (const auto& rule : kVendorRules) {
+        if (vendor == rule.vendor_tag) { label = rule.label_prefix; break; }
+    }
+
+    int changed = 0;
+    for (auto& a : adapters) {
+        if (!a.is_up || a.if_index == 0 || !is_generic_tunnel_tag(a.vendor_tag)) continue;
+        a.vendor_tag = vendor;
+        a.category = AdapterCategory::VPN_COMMERCIAL;
+        a.display_name = std::string(label) + " (" + (a.friendly_name.empty() ? a.description : a.friendly_name) + ")";
+        ++changed;
+    }
+    return changed;
 }
 
 void AdapterInventory::classify_adapter(
@@ -414,6 +496,16 @@ std::vector<AdapterInfo> AdapterInventory::scan() {
             }
 
             result.push_back(std::move(info));
+        }
+    }
+
+    // 3b. Label plain OpenVPN / WireGuard / Wintun adapters with the VPN app that runs them
+    //     (e.g. Hide.me uses a plain "OpenVPN Data Channel Offload" adapter).
+    bool any_generic_up = false;
+    for (const auto& a : result) any_generic_up |= (a.is_up && is_generic_tunnel_tag(a.vendor_tag));
+    if (any_generic_up && attribute_generic_tunnels(result, running_tunnel_owner_vendors()) > 0) {
+        for (const auto& a : result) {
+            if (a.is_up && a.category == AdapterCategory::VPN_COMMERCIAL) present_vendors.insert(a.vendor_tag);
         }
     }
 

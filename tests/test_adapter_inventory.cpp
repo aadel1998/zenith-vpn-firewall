@@ -99,3 +99,52 @@ TEST_CASE("Auto-picked Primary VPN skips mesh networks without an exit node") {
     REQUIRE(pick2.has_value());
     CHECK(pick2->if_index == 58);
 }
+
+TEST_CASE("Plain OpenVPN/WireGuard adapters are labeled with the VPN app that runs them") {
+    CHECK(AdapterInventory::vendor_from_process_path("C:\\Program Files (x86)\\hide.me VPN\\OpenVPN\\openvpn.exe") == "hideme");
+    CHECK(AdapterInventory::vendor_from_process_path("C:\\Program Files\\ExpressVPN\\openvpn.exe") == "expressvpn");
+    CHECK(AdapterInventory::vendor_from_process_path("C:\\Program Files\\OpenVPN\\bin\\openvpn.exe").empty());
+    CHECK(AdapterInventory::vendor_from_process_path("C:\\Program Files\\WireGuard\\wireguard.exe").empty());
+
+    auto mk = [](const std::string& tag, const std::string& name, AdapterCategory cat, uint32_t idx, bool up) {
+        AdapterInfo a;
+        a.vendor_tag = tag; a.friendly_name = name; a.display_name = name; a.description = name;
+        a.category = cat; a.if_index = idx; a.is_up = up; a.has_ipv4 = up;
+        return a;
+    };
+    // What this PC showed with Hide.me connected
+    std::vector<AdapterInfo> list = {
+        mk("wifi", "Wi-Fi", AdapterCategory::PHYSICAL_WAN, 31, true),
+        mk("openvpn", "OpenVPN Data Channel Offload", AdapterCategory::VPN_TUNNEL, 10, true),
+        mk("tailscale", "Tailscale", AdapterCategory::VPN_TUNNEL, 63, true),
+        mk("hideme", "Hide.me VPN (Offline)", AdapterCategory::VPN_COMMERCIAL, 0, false),
+    };
+    CHECK(AdapterInventory::attribute_generic_tunnels(list, {"hideme"}) == 1);
+    CHECK(list[1].vendor_tag == "hideme");
+    CHECK(list[1].category == AdapterCategory::VPN_COMMERCIAL);
+    CHECK(list[0].vendor_tag == "wifi");
+    CHECK(list[2].vendor_tag == "tailscale");
+
+    // The Primary VPN the user picked (the offline Hide.me entry) now finds the live adapter
+    AdapterSelector sel;
+    sel.mode = SelectorMode::SPECIFIC_ADAPTER;
+    sel.vendor_tag = "hideme";
+    sel.description_pattern = "Hide.me VPN Client";
+    sel.alias_pattern = "Hide.me VPN (Offline)";
+    auto pick = AdapterInventory::resolve_selector(sel, sel, list);
+    REQUIRE(pick.has_value());
+    CHECK(pick->if_index == 10);
+    CHECK(pick->is_up);
+
+    // Two VPN apps tunnelling at once: no guessing
+    std::vector<AdapterInfo> two = {mk("openvpn", "OpenVPN Data Channel Offload", AdapterCategory::VPN_TUNNEL, 10, true)};
+    CHECK(AdapterInventory::attribute_generic_tunnels(two, {"hideme", "windscribe"}) == 0);
+    CHECK(two[0].vendor_tag == "openvpn");
+
+    // A VPN app whose own named adapter is up keeps it; the generic one is not taken
+    std::vector<AdapterInfo> own = {
+        mk("expressvpn", "ExpressVPN", AdapterCategory::VPN_COMMERCIAL, 13, true),
+        mk("openvpn", "OpenVPN Data Channel Offload", AdapterCategory::VPN_TUNNEL, 10, true),
+    };
+    CHECK(AdapterInventory::attribute_generic_tunnels(own, {"expressvpn"}) == 0);
+}

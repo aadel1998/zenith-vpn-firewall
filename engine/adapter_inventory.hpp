@@ -51,6 +51,19 @@ public:
     static std::optional<AdapterInfo> find_best_direct_wan(
         const std::vector<AdapterInfo>& adapters);
 
+    // Many VPN apps (Hide.me, and others in OpenVPN or WireGuard mode) connect through a plain
+    // "OpenVPN Data Channel Offload" / "WireGuard" / Wintun adapter whose name says nothing about
+    // the VPN app. These two pure helpers (unit-tested) let scan() label such an adapter with
+    // the VPN app whose tunnel program is running.
+    //
+    // vendor_from_process_path: "c:\program files (x86)\hide.me vpn\openvpn\openvpn.exe" -> "hideme";
+    // returns "" when the path belongs to no known VPN app.
+    static std::string vendor_from_process_path(const std::string& exe_path);
+    // Relabels up, generic tunnel adapters when exactly one VPN app owns a running tunnel
+    // program and that app has no adapter of its own up. Returns how many were relabeled.
+    static int attribute_generic_tunnels(std::vector<AdapterInfo>& adapters,
+                                         const std::vector<std::string>& tunnel_owner_vendors);
+
     // Pure helper for classifying adapter vendor & category (also unit-tested).
     static void classify_adapter(
         const std::string& friendly_name,
