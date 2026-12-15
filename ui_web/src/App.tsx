@@ -137,6 +137,14 @@ export function App() {
     return () => clearInterval(timer);
   }, [loadSnapshot]);
 
+  const lockState = (rule: {enabled: boolean; target_adapter: {mode: string}}) => {
+    if (!rule.enabled || !config.settings.protection_enabled) return 'Off';
+    if (!status.engine_connected || !status.wfp_active || !status.divert_active || status.last_error)
+      return 'Protection unverified';
+    if (rule.target_adapter.mode !== 'PRIMARY_VPN') return 'Custom VPN · check connection';
+    return status.active_primary_vpn_up ? 'VPN connected · ' + status.active_primary_vpn_name : 'VPN offline';
+  };
+
   const handleLaunchEngine = async () => {
     setBannerError('');
     try {
@@ -229,13 +237,13 @@ export function App() {
               <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span className="truncate">
                 {bannerError ||
-                  (bridge.isWebView() ? 'Kernel Engine Inactive' : 'Browser Preview Mode (No Kernel IPC)')}
+                  (bridge.isWebView() ? 'Engine disconnected · protection unverified' : 'Preview only · protection is unavailable')}
               </span>
               <InfoTip
                 side="bottom"
                 text={
                   bridge.isWebView()
-                    ? 'ZenithEngine.exe needs Administrator elevation to enforce WFP Kill Switch and WinDivert routing.'
+                    ? 'Start the engine and accept the Windows prompt to apply your rules.'
                     : 'Open ZenithVPN.exe for live Windows adapter discovery and kernel firewall control.'
                 }
               />
@@ -266,6 +274,7 @@ export function App() {
 
           {activeTab === 'apps' && (
             <AppRulesView
+              lockState={lockState}
               rules={config.app_rules}
               adapters={adapters}
               onUpsertRule={handleUpsertAppRule}
@@ -275,6 +284,7 @@ export function App() {
 
           {activeTab === 'websites' && (
             <WebsiteRulesView
+              lockState={lockState}
               rules={config.website_rules}
               adapters={adapters}
               onUpsertRule={handleUpsertWebsiteRule}

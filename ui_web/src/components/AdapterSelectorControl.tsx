@@ -84,7 +84,7 @@ export const AdapterSelectorControl: React.FC<Props> = ({
   };
 
   return (
-    <select
+    <select aria-label="Choose network or VPN"
       value={findCurrentValue()}
       onChange={handleSelect}
       disabled={disabled}
@@ -103,7 +103,7 @@ export const AdapterSelectorControl: React.FC<Props> = ({
             <option key={a.id} value={a.id}>
               {a.is_up ? '● ' : '○ '}
               {a.display_name}
-              {a.is_up && a.ipv4_addresses[0] ? ` (${a.ipv4_addresses[0]})` : ' · Offline'}
+              {a.is_up && a.ipv4_addresses[0] ? ' · Connected' : ' · Offline'}
             </option>
           ))}
         </optgroup>
@@ -124,7 +124,7 @@ export const AdapterSelectorControl: React.FC<Props> = ({
             <option key={a.id} value={a.id}>
               {a.is_up ? '● ' : '○ '}
               {a.display_name}
-              {a.is_up && a.ipv4_addresses[0] ? ` (${a.ipv4_addresses[0]})` : ''}
+              {a.is_up && a.ipv4_addresses[0] ? ' · Connected' : ''}
             </option>
           ))}
         </optgroup>

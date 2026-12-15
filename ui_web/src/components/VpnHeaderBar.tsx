@@ -35,7 +35,7 @@ export const VpnHeaderBar: React.FC<Props> = ({
   return (
     <header className="min-h-15 shrink-0 bg-[#0b101d]/95 backdrop-blur border-b border-slate-800/80 px-5 py-2 flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-        <Tooltip content="Master switch for all kernel WFP and WinDivert rules" side="bottom">
+        <Tooltip content="Turn all protection rules on or off" side="bottom">
           <button
             onClick={toggleProtection}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap transition-all ${
@@ -45,13 +45,13 @@ export const VpnHeaderBar: React.FC<Props> = ({
             }`}
           >
             <Power className="w-3.5 h-3.5 shrink-0" />
-            <span>{settings.protection_enabled ? 'Protected' : 'Paused'}</span>
+            <span>{!status.engine_connected ? 'Disconnected' : settings.protection_enabled ? 'Protection on' : 'Paused'}</span>
           </button>
         </Tooltip>
 
         <div className="flex items-center gap-2 bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-1 max-w-full min-w-0">
           <Shield className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-          <span className="text-[11px] text-slate-400 font-medium hidden xl:inline whitespace-nowrap">
+          <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">
             Primary VPN
           </span>
           <AdapterSelectorControl

@@ -82,7 +82,7 @@ export const SettingsView: React.FC<Props> = ({
   return (
     <div className="space-y-5 max-w-4xl">
       <div className="flex items-center gap-2">
-        <h2 className="text-base font-bold text-white">Settings & Portability</h2>
+        <h2 className="text-base font-bold text-white">Settings · Zenith VPN 1.0.0</h2>
         <InfoTip
           side="bottom"
           text="Configure global leak guards, portable rule import/export across computers, or optional LocalSystem service mode."
@@ -135,8 +135,8 @@ export const SettingsView: React.FC<Props> = ({
         />
 
         <ToggleRow
-          title="Enforce TLS/SNI for Website Rules (Block QUIC Fallback)"
-          tip="Drops QUIC UDP/443 when domain rules are active so browsers use TLS/TCP where SNI accurately identifies every website."
+          title="Improve website matching"
+          tip="Some browser connections are restricted so Zenith can identify more websites."
           checked={settings.block_quic_for_website_rules}
           onChange={(v) => onUpdateSettings({ ...settings, block_quic_for_website_rules: v })}
         />
@@ -191,7 +191,7 @@ export const SettingsView: React.FC<Props> = ({
         <div className="rounded-2xl p-5 bg-slate-900/75 border border-slate-800/80 flex flex-col justify-between gap-4">
           <div className="flex items-center justify-between">
             <div className="text-xs font-bold text-cyan-300 uppercase tracking-wider flex items-center gap-2">
-              <Server className="w-4 h-4" /> Background Service
+              <Server className="w-4 h-4" /> Keep protection on after restart
             </div>
             <InfoTip text="Keeps your rules on all the time: after a restart, and when this window is closed. Locked apps are blocked from the moment Windows starts, until their VPN is up. Your current rules move to the service. Uninstall the service before you delete or move this folder." />
           </div>

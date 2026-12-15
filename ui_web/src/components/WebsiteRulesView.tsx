@@ -6,6 +6,7 @@ import { ToggleSwitch } from './ToggleSwitch';
 import { InfoTip, Tooltip } from './Tooltip';
 
 interface Props {
+  lockState: (rule: WebsiteRule) => string;
   rules: WebsiteRule[];
   adapters: AdapterInfo[];
   onUpsertRule: (rule: WebsiteRule) => Promise<void>;
@@ -23,6 +24,7 @@ const DEFAULT_PRIMARY: AdapterSelector = {
 const QUICK_EXAMPLES = ['ifconfig.me', '*.openai.com', 'ipleak.net', '*.github.com', '104.16.0.0/12'];
 
 export const WebsiteRulesView: React.FC<Props> = ({
+  lockState,
   rules,
   adapters,
   onUpsertRule,
@@ -215,12 +217,12 @@ export const WebsiteRulesView: React.FC<Props> = ({
                   <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
                   <span className="text-sm font-bold text-white tabular-mono">{w.domain_pattern}</span>
                   <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-400 border border-slate-700">
-                    {w.is_cidr ? 'CIDR' : 'DNS + SNI'}
+                    {w.is_cidr ? 'IP range' : 'Website'}
                   </span>
                   {w.action === 'VPN_ONLY' && (
-                    <Tooltip content="Blocked immediately if target VPN goes offline">
+                    <Tooltip content="VPN connection status">
                       <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                        <Lock className="w-2.5 h-2.5" /> Locked
+                        <Lock className="w-2.5 h-2.5" /> {lockState(w)}
                       </span>
                     </Tooltip>
                   )}

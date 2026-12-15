@@ -57,7 +57,7 @@ export const Sidebar: React.FC<Props> = ({
     {
       id: 'websites',
       label: 'Websites & IPs',
-      tip: 'Domain, wildcard & CIDR routing with DNS/SNI lock',
+      tip: 'Lock websites and address ranges',
       icon: <Globe className="w-4 h-4" />,
       badge: websiteRulesCount || undefined,
     },
@@ -72,7 +72,7 @@ export const Sidebar: React.FC<Props> = ({
     {
       id: 'diagnostics',
       label: 'Leak Audit',
-      tip: 'Live public egress probe & Windows WFP filter audit',
+      tip: 'Check your public IP and firewall rules',
       icon: <Stethoscope className="w-4 h-4" />,
     },
     {
@@ -165,7 +165,7 @@ export const Sidebar: React.FC<Props> = ({
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               </div>
               <div className="text-[11px] text-slate-400 flex justify-between tabular-mono">
-                <span>WFP {status.wfp_filter_count}</span>
+                <span>Filters {status.wfp_filter_count}</span>
                 <span>Divert {status.divert_active ? 'ON' : 'OFF'}</span>
               </div>
             </div>

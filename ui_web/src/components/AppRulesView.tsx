@@ -26,6 +26,7 @@ import { ToggleSwitch } from './ToggleSwitch';
 import { InfoTip, Tooltip } from './Tooltip';
 
 interface Props {
+  lockState: (rule: AppRule) => string;
   rules: AppRule[];
   adapters: AdapterInfo[];
   onUpsertRule: (rule: AppRule) => Promise<void>;
@@ -80,6 +81,7 @@ const DEFAULT_PRIMARY_SELECTOR: AdapterSelector = {
 };
 
 export const AppRulesView: React.FC<Props> = ({
+  lockState,
   rules,
   adapters,
   onUpsertRule,
@@ -299,7 +301,7 @@ export const AppRulesView: React.FC<Props> = ({
           className="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition-colors shadow-lg shadow-cyan-500/15"
         >
           <Plus className="w-4 h-4" />
-          Add Application
+          Lock an app
         </button>
       </div>
 
@@ -346,7 +348,7 @@ export const AppRulesView: React.FC<Props> = ({
             onClick={openAddModal}
             className="px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-semibold"
           >
-            + Add Application
+            + Lock an app
           </button>
         </div>
       ) : (
@@ -379,9 +381,9 @@ export const AppRulesView: React.FC<Props> = ({
                         </span>
                       </Tooltip>
                       {rule.action === 'VPN_ONLY' && (
-                        <Tooltip content="Strict Kill Switch: zero internet outside selected VPN">
+                        <Tooltip content="VPN connection status. Use Leak Audit to check your protection.">
                           <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                            <Lock className="w-2.5 h-2.5" /> Locked
+                            <Lock className="w-2.5 h-2.5" /> {lockState(rule)}
                           </span>
                         </Tooltip>
                       )}
@@ -507,13 +509,13 @@ export const AppRulesView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Add Application Modal */}
+      {/* Lock an app Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-2xl rounded-2xl bg-[#0d1424] border border-slate-700/80 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
             <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-white">Add Application Rule</h3>
+                <h3 className="text-sm font-bold text-white">Lock an app</h3>
                 <InfoTip text="Pick a running process, installed app, or browse any .exe or folder." />
               </div>
               <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-white">
