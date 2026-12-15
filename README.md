@@ -4,7 +4,7 @@ Choose the VPN that an app or website should use on Windows.<br>
 Lock an app and the programs it starts, including terminals and tools.<br>
 If the VPN drops, Zenith aims to block those connections while leaving other apps online.
 
-**1.0.0 candidate.** Live drop and recovery testing is pending. Verify with a non-sensitive app before relying on a rule.
+**1.0.0 candidate.** ExpressVPN drop and recovery were observed on one Windows 11 computer. [See the test results and limits](docs/RELEASE_REVIEW.md). Verify with a non-sensitive app before relying on a rule.
 
 ![First run in browser preview](docs/after-dark.png)
 
@@ -48,6 +48,7 @@ npm ci --prefix ui_web
 npm --prefix ui_web run build
 node ui_web/test-bridge.mjs
 node ui_web/test-poll.mjs
+./tests/test_vpn_monitor.ps1
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 2
 ./build/zenith_unit_tests.exe
