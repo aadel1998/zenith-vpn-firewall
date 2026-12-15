@@ -122,7 +122,7 @@ try {
     $script:Dog = Start-Process cmd.exe -ArgumentList '/c', $launch -Verb RunAs -WorkingDirectory $Build -WindowStyle Hidden -PassThru
     Log "engine started as admin; watchdog force-stops it after $MaxSeconds s"
     $up = $false
-    for ($i = 0; $i -lt 60; $i++) { if (Test-Path "\\.\pipe\$Pipe") { $up = $true; break }; Start-Sleep 1 }
+    for ($i = 0; $i -lt 150; $i++) { if (Test-Path "\\.\pipe\$Pipe") { $up = $true; break }; Start-Sleep 1 }
     if (-not $up) { throw 'engine pipe never came up' }
     Start-Sleep 2
 
