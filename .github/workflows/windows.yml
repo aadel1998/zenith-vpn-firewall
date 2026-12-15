@@ -1,0 +1,55 @@
+name: Windows portable build
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui_web/package-lock.json
+      - run: npm ci
+        working-directory: ui_web
+      - run: node ui_web/test-bridge.mjs
+      - run: node ui_web/test-poll.mjs
+      - run: npm --prefix ui_web run build
+      - run: ./scripts/fetch_deps.ps1
+      - name: Configure x64 Ninja and run native tests
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build build -j 2 || exit /b 1
+          build\zenith_unit_tests.exe || exit /b 1
+      - name: Package and checksum
+        run: |
+          ./scripts/package_portable.ps1
+          $zip = Get-Item dist/ZenithVPN-Portable-win64.zip
+          "$((Get-FileHash $zip).Hash)  $($zip.Name)" | Set-Content "$zip.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZenithVPN-win64
+          path: dist/ZenithVPN-Portable-win64.zip*
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ZenithVPN-win64
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" ZenithVPN-Portable-win64.zip ZenithVPN-Portable-win64.zip.sha256 --repo "$env:GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "WinDivert 2.2.2 corresponding source https://github.com/basil00/WinDivert/archive/refs/tags/v2.2.2.zip"
