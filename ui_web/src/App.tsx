@@ -231,12 +231,12 @@ export function App() {
           onRefreshAdapters={handleRefreshAdapters}
         />
 
-        {(!status.engine_connected || bannerError) && (
-          <div className="px-5 py-2 bg-amber-950/35 border-b border-amber-500/35 flex items-center justify-between gap-3 text-xs text-amber-200">
+        {(!status.engine_connected || bannerError || status.last_error) && (
+          <div role="alert" className="px-5 py-2 bg-amber-950/35 border-b border-amber-500/35 flex items-center justify-between gap-3 text-xs text-amber-200">
             <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span className="truncate">
-                {bannerError ||
+                {bannerError || (status.engine_connected && status.last_error && "Protection unverified. Check Leak Audit and reconnect your VPN.") ||
                   (bridge.isWebView() ? 'Engine disconnected · protection unverified' : 'Preview only · protection is unavailable')}
               </span>
               <InfoTip

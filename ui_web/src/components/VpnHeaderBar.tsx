@@ -45,7 +45,7 @@ export const VpnHeaderBar: React.FC<Props> = ({
             }`}
           >
             <Power className="w-3.5 h-3.5 shrink-0" />
-            <span>{!status.engine_connected ? 'Disconnected' : settings.protection_enabled ? 'Protection on' : 'Paused'}</span>
+            <span>{!status.engine_connected ? 'Disconnected' : status.last_error ? 'Check protection' : settings.protection_enabled ? 'Protection on' : 'Paused'}</span>
           </button>
         </Tooltip>
 
