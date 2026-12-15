@@ -85,6 +85,7 @@ export const LiveMonitorView: React.FC<Props> = ({ flows, onClearFlows, onQuickA
       block_ipv6_leak: true,
       force_vpn_dns: true,
       kill_existing_on_drop: true,
+      include_children: true,
       notes: 'Created from Live Monitor',
       hit_count: 0,
       blocked_count: 0,

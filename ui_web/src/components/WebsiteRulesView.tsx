@@ -36,8 +36,23 @@ export const WebsiteRulesView: React.FC<Props> = ({
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = domainInput.trim();
-    if (!cleaned) return;
+    // Many sites at once: split on commas, spaces, semicolons or new lines.
+    const items = Array.from(
+      new Set(
+        domainInput
+          .split(/[\s,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    );
+    if (items.length === 0) return;
+    for (const cleaned of items) {
+      await addOne(cleaned);
+    }
+    setDomainInput('');
+  };
+
+  const addOne = async (cleaned: string) => {
     await onUpsertRule({
       id: '',
       enabled: true,
@@ -56,7 +71,6 @@ export const WebsiteRulesView: React.FC<Props> = ({
       hit_count: 0,
       blocked_count: 0,
     });
-    setDomainInput('');
   };
 
   return (
@@ -77,13 +91,20 @@ export const WebsiteRulesView: React.FC<Props> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end">
           <div className="lg:col-span-5">
             <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-              Domain, Wildcard, or CIDR
+              Domains, Wildcards, or CIDRs (paste many, one per line or comma-separated)
             </label>
-            <input
+            <textarea
               value={domainInput}
               onChange={(e) => setDomainInput(e.target.value)}
-              placeholder="ifconfig.me · *.openai.com · 104.16.0.0/12"
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-white tabular-mono placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              rows={domainInput.includes('\n') ? 4 : 1}
+              placeholder="ifconfig.me, *.openai.com, 104.16.0.0/12"
+              className="w-full px-3 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-white tabular-mono placeholder:text-slate-500 focus:outline-none focus:border-cyan-500 resize-y"
             />
           </div>
 

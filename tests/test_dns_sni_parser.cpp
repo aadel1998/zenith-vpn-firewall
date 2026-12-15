@@ -173,3 +173,33 @@ TEST_CASE("Domain wildcard and CIDR matching") {
     CHECK(cidr->contains_net(inside.s_addr));
     CHECK_FALSE(cidr->contains_net(outside.s_addr));
 }
+
+TEST_CASE("CIDR parser rejects bad prefixes without throwing") {
+    CHECK_NOTHROW(CidrBlockV4::parse("1.2.3.4/99999999999999"));
+    CHECK_FALSE(CidrBlockV4::parse("1.2.3.4/99999999999999").has_value());
+    CHECK_FALSE(CidrBlockV4::parse("1.2.3.4/33").has_value());
+    CHECK_FALSE(CidrBlockV4::parse("1.2.3.4/").has_value());
+    CHECK_FALSE(CidrBlockV4::parse("1.2.3.4/-1").has_value());
+    REQUIRE(CidrBlockV4::parse("10.0.0.0/8").has_value());
+    CHECK(CidrBlockV4::parse("10.0.0.0/8")->prefix_len == 8);
+}
+
+TEST_CASE("Parsers survive truncated and hostile packets") {
+    // DNS name whose compression pointer points at itself must not loop forever
+    std::vector<uint8_t> loop = {0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01};
+    CHECK_FALSE(DnsSniInspector::parse_dns_query(loop.data(), loop.size()).has_value());
+
+    // Every truncation of a valid query must parse or fail cleanly
+    auto q = build_dns_query_bytes(0x4242, "www.example.com");
+    for (size_t n = 0; n <= q.size(); ++n) {
+        CHECK_NOTHROW(DnsSniInspector::parse_dns_query(q.data(), n));
+        CHECK_NOTHROW(DnsSniInspector::build_dns_refused_response(q.data(), n));
+    }
+
+    // TLS record claiming huge lengths everywhere
+    std::vector<uint8_t> tls(64, 0xFF);
+    tls[0] = 0x16; tls[5] = 0x01;
+    CHECK_FALSE(DnsSniInspector::extract_tls_sni(tls.data(), tls.size()).has_value());
+    CHECK_FALSE(DnsSniInspector::extract_tls_sni(nullptr, 0).has_value());
+    CHECK_FALSE(DnsSniInspector::extract_http_host(nullptr, 0).has_value());
+}

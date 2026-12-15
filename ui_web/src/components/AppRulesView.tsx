@@ -102,9 +102,27 @@ export const AppRulesView: React.FC<Props> = ({
   const [draftAllowLan, setDraftAllowLan] = useState(true);
   const [draftBlockIpv6, setDraftBlockIpv6] = useState(true);
   const [draftForceDns, setDraftForceDns] = useState(true);
+  const [draftIncludeChildren, setDraftIncludeChildren] = useState(true);
+
+  // Bulk add: tick many apps in the list, then lock them all in one click.
+  const [selectedExes, setSelectedExes] = useState<Set<string>>(new Set());
+  const [bulkWholeFolder, setBulkWholeFolder] = useState(true);
+  const [bulkSaving, setBulkSaving] = useState(false);
+
+  const toggleSelected = (exePath: string) => {
+    setSelectedExes((prev) => {
+      const next = new Set(prev);
+      const key = exePath.toLowerCase();
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   const openAddModal = async () => {
     setModalOpen(true);
+    setSelectedExes(new Set());
+    setDraftIncludeChildren(true);
     setDraftName('');
     setDraftPattern('');
     setDraftRawHint('');
@@ -176,11 +194,66 @@ export const AppRulesView: React.FC<Props> = ({
       block_ipv6_leak: draftBlockIpv6,
       force_vpn_dns: draftForceDns,
       kill_existing_on_drop: true,
+      include_children: draftIncludeChildren,
       notes: '',
       hit_count: 0,
       blocked_count: 0,
     });
     setModalOpen(false);
+  };
+
+  // Folder of an exe as a FOLDER_TREE pattern, or null when that folder is shared by many
+  // programs (Windows, System32, a bare Program Files) and must not be locked as a whole.
+  const folderPatternFor = (app: DiscoveredApp): string | null => {
+    const base = app.portable_pattern || app.exe_path;
+    const cut = base.lastIndexOf('\\');
+    if (cut <= 0) return null;
+    const folder = base.slice(0, cut);
+    const lower = folder.toLowerCase();
+    const shared = [
+      '%systemroot%', '%windir%', 'c:\\windows',
+      '%programfiles%', '%programfiles(x86)%', 'c:\\program files', 'c:\\program files (x86)',
+      '%localappdata%', '%appdata%', '%localappdata%\\programs', '%userprofile%',
+    ];
+    if (lower.startsWith('c:\\windows') || lower.startsWith('%systemroot%') || lower.startsWith('%windir%')) return null;
+    if (shared.includes(lower)) return null;
+    return folder + '\\*';
+  };
+
+  const saveSelectedApps = async () => {
+    const picked = discovered.filter((d) => selectedExes.has(d.exe_path.toLowerCase()));
+    if (picked.length === 0) return;
+    setBulkSaving(true);
+    try {
+      const done = new Set<string>();
+      for (const app of picked) {
+        const folder = bulkWholeFolder ? folderPatternFor(app) : null;
+        const key = (folder || app.exe_path).toLowerCase();
+        if (done.has(key)) continue; // two exes of one app folder -> one rule
+        done.add(key);
+        await onUpsertRule({
+          id: '',
+          enabled: true,
+          display_name: folder ? `${app.display_name} (whole app)` : app.display_name,
+          match_type: folder ? 'FOLDER_TREE' : 'PORTABLE_PATH',
+          pattern: folder || app.portable_pattern || app.exe_path,
+          raw_path_hint: app.exe_path,
+          action: 'VPN_ONLY',
+          target_adapter: DEFAULT_PRIMARY_SELECTOR,
+          allow_lan: true,
+          block_ipv6_leak: true,
+          force_vpn_dns: true,
+          kill_existing_on_drop: true,
+          include_children: true,
+          notes: '',
+          hit_count: 0,
+          blocked_count: 0,
+        });
+      }
+      setModalOpen(false);
+    } finally {
+      setBulkSaving(false);
+    }
   };
 
   const filteredRules = useMemo(() => {
@@ -331,6 +404,20 @@ export const AppRulesView: React.FC<Props> = ({
                       >
                         <Shield className="w-2.5 h-2.5" />
                         IPv6
+                      </button>
+                    </Tooltip>
+
+                    <Tooltip content="Programs this app starts (terminal, git, node) get the same rule">
+                      <button
+                        onClick={() => onUpsertRule({ ...rule, include_children: !(rule.include_children ?? true) })}
+                        className={`px-1.5 py-1 rounded-md text-[10px] font-semibold border flex items-center gap-1 ${
+                          rule.include_children ?? true
+                            ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                            : 'bg-slate-900 text-slate-500 border-slate-800'
+                        }`}
+                      >
+                        <Network className="w-2.5 h-2.5" />
+                        Child apps
                       </button>
                     </Tooltip>
 
@@ -492,12 +579,29 @@ export const AppRulesView: React.FC<Props> = ({
                     <div className="py-10 text-center text-xs text-slate-500">No matches. Use Browse .exe or Rule Config.</div>
                   ) : (
                     filteredDiscovered.map((app, i) => (
-                      <button
+                      <div
                         key={`${app.exe_path}_${i}`}
+                        role="button"
+                        tabIndex={0}
                         onClick={() => pickDiscoveredApp(app)}
-                        className="w-full text-left px-3 py-2 rounded-xl bg-slate-900/70 hover:bg-slate-800/90 border border-slate-800/70 hover:border-cyan-500/40 flex items-center justify-between gap-3 transition-colors"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') pickDiscoveredApp(app);
+                        }}
+                        className={`w-full text-left px-3 py-2 rounded-xl hover:bg-slate-800/90 border hover:border-cyan-500/40 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                          selectedExes.has(app.exe_path.toLowerCase())
+                            ? 'bg-cyan-500/10 border-cyan-500/40'
+                            : 'bg-slate-900/70 border-slate-800/70'
+                        }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${app.display_name}`}
+                            checked={selectedExes.has(app.exe_path.toLowerCase())}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => toggleSelected(app.exe_path)}
+                            className="accent-cyan-500 w-4 h-4 shrink-0"
+                          />
                           <AppIcon exePath={app.exe_path} size={28} />
                           <div className="min-w-0">
                             <div className="text-xs font-semibold text-white truncate">{app.display_name}</div>
@@ -505,12 +609,36 @@ export const AppRulesView: React.FC<Props> = ({
                           </div>
                         </div>
                         <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px] font-semibold shrink-0">
-                          Select →
+                          Edit →
                         </span>
-                      </button>
+                      </div>
                     ))
                   )}
                 </div>
+
+                {selectedExes.size > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
+                    <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={bulkWholeFolder}
+                        onChange={(e) => setBulkWholeFolder(e.target.checked)}
+                        className="accent-cyan-500"
+                      />
+                      Lock each app's whole folder
+                      <InfoTip text="Also locks the helper programs an app keeps next to its main .exe (Electron apps like Antigravity, VS Code, Discord). Shared folders such as Windows or Program Files are never locked as a whole." />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={bulkSaving}
+                      onClick={saveSelectedApps}
+                      className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 text-slate-950 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      {bulkSaving ? 'Saving...' : `Lock ${selectedExes.size} app${selectedExes.size === 1 ? '' : 's'} to VPN`}
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <form onSubmit={saveDraftRule} className="p-5 space-y-4 overflow-y-auto">
@@ -600,6 +728,11 @@ export const AppRulesView: React.FC<Props> = ({
                     <input type="checkbox" checked={draftForceDns} onChange={(e) => setDraftForceDns(e.target.checked)} className="accent-cyan-500" />
                     VPN DNS
                     <InfoTip text="Forces DNS queries through the target VPN interface" />
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={draftIncludeChildren} onChange={(e) => setDraftIncludeChildren(e.target.checked)} className="accent-cyan-500" />
+                    Lock programs it starts
+                    <InfoTip text="Terminals, git, node, curl and other programs this app launches get the same rule. Recommended for IDEs and AI agents." />
                   </label>
                 </div>
 

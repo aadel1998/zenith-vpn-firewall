@@ -71,6 +71,8 @@ export interface AppRule {
   block_ipv6_leak: boolean;
   force_vpn_dns: boolean;
   kill_existing_on_drop: boolean;
+  /** Programs this app starts (terminal, git, node, helpers) get the same rule. */
+  include_children: boolean;
   notes: string;
   hit_count: number;
   blocked_count: number;

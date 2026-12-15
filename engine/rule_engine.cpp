@@ -140,9 +140,39 @@ bool RuleEngine::is_known_doh_resolver_v4(uint32_t ip_net) {
     return false;
 }
 
+namespace {
+
+bool path_is_under(const std::string& full_lower, std::string root) {
+    if (root.empty()) return false;
+    root = util::to_lower_ascii(root);
+    std::replace(root.begin(), root.end(), '/', '\\');
+    if (root.back() != '\\') root.push_back('\\');
+    return full_lower.size() > root.size() && full_lower.compare(0, root.size(), root) == 0;
+}
+
+// Only folders a normal user cannot write to. Without this check any program renamed to
+// "wireguard.exe" (or copied into a folder named "\wireguard\") would skip every rule.
+bool is_trusted_install_location(const std::string& full_lower) {
+    static const std::string kRoots[] = {
+        util::get_env_utf8(L"ProgramFiles"),
+        util::get_env_utf8(L"ProgramFiles(x86)"),
+        util::get_env_utf8(L"ProgramW6432"),
+        util::get_env_utf8(L"SystemRoot"),
+        util::get_executable_dir(),
+    };
+    for (const auto& r : kRoots) {
+        if (path_is_under(full_lower, r)) return true;
+    }
+    return false;
+}
+
+} // namespace
+
 bool RuleEngine::is_protected_vpn_infrastructure(const std::string& exe_path, const std::string& process_name) {
+    std::string full = util::to_lower_ascii(exe_path);
+    std::replace(full.begin(), full.end(), '/', '\\');
+    if (full.empty() || !is_trusted_install_location(full)) return false;
     const std::string p = util::to_lower_ascii(process_name.empty() ? util::basename_lower(exe_path) : process_name);
-    const std::string full = util::to_lower_ascii(exe_path);
 
     // Never block ourselves or core VPN tunnel clients so VPN handshakes & keepalives never deadlock!
     static constexpr const char* kProtectedNames[] = {
@@ -169,8 +199,16 @@ bool RuleEngine::is_protected_vpn_infrastructure(const std::string& exe_path, co
     return false;
 }
 
+void RuleEngine::set_ancestry_provider(AncestryProvider provider) {
+    std::lock_guard<std::mutex> lock(ancestry_mu_);
+    ancestry_provider_ = std::move(provider);
+}
+
 void RuleEngine::update_config(const ZenithConfig& cfg) {
     std::lock_guard<std::mutex> lock(mu_);
+    bool any_children = false;
+    for (const auto& r : cfg.app_rules) any_children |= (r.enabled && r.include_children);
+    any_rule_includes_children_.store(any_children);
     config_ = cfg;
     compiled_websites_.clear();
     compiled_websites_.reserve(cfg.website_rules.size());
@@ -264,7 +302,8 @@ RuleEvaluation RuleEngine::evaluate(
     const std::string& process_name,
     uint32_t dst_ipv4_net,
     uint16_t /*dst_port*/,
-    const std::string& hostname) const {
+    const std::string& hostname,
+    uint32_t pid) const {
 
     RuleEvaluation ev;
 
@@ -278,6 +317,17 @@ RuleEvaluation RuleEngine::evaluate(
         ev.action = RuleAction::ALLOW;
         ev.reason = "Protected VPN Infrastructure";
         return ev;
+    }
+
+    // Look up parents before taking mu_: the provider does OS calls and must never wait on us.
+    std::vector<std::string> ancestors;
+    if (pid != 0 && any_rule_includes_children_.load()) {
+        AncestryProvider provider;
+        {
+            std::lock_guard<std::mutex> alock(ancestry_mu_);
+            provider = ancestry_provider_;
+        }
+        if (provider) ancestors = provider(pid);
     }
 
     std::lock_guard<std::mutex> lock(mu_);
@@ -301,6 +351,30 @@ RuleEvaluation RuleEngine::evaluate(
         if (score > best_app_score) {
             best_app_score = score;
             matched_app = &r;
+        }
+    }
+
+    // 1b. No rule of its own: inherit from the closest parent app whose rule covers children.
+    // This is what stops a locked IDE's terminal, git, node or curl from using the real IP.
+    bool inherited = false;
+    if (!matched_app) {
+        for (const auto& parent_exe : ancestors) {
+            std::string parent_lower = util::to_lower_ascii(parent_exe);
+            std::replace(parent_lower.begin(), parent_lower.end(), '/', '\\');
+            const std::string parent_proc = util::basename_lower(parent_exe);
+            int best = -1;
+            for (const auto& r : config_.app_rules) {
+                if (!r.include_children || !matches_app_rule(r, parent_lower, parent_proc)) continue;
+                int score = match_type_specificity(r.match_type) * 100 + action_priority(r.action);
+                if (score > best) {
+                    best = score;
+                    matched_app = &r;
+                }
+            }
+            if (matched_app) {
+                inherited = true;
+                break;
+            }
         }
     }
 
@@ -338,6 +412,16 @@ RuleEvaluation RuleEngine::evaluate(
         return ev;
     }
 
+    // An app locked to a VPN (or kept off the internet) is a hard rule. A website rule may make it
+    // stricter or pick another VPN, but ALLOW / DIRECT_ONLY / PROMPT on a site must never send a
+    // locked app out on the real IP.
+    if (matched_web && matched_app &&
+        (matched_app->action == RuleAction::VPN_ONLY || matched_app->action == RuleAction::BLOCK_WAN) &&
+        (matched_web->action == RuleAction::ALLOW || matched_web->action == RuleAction::DIRECT_ONLY ||
+         matched_web->action == RuleAction::PROMPT)) {
+        matched_web = nullptr;
+    }
+
     if (matched_web) {
         ev.from_website_rule = true;
         ev.action = matched_web->action;
@@ -357,7 +441,7 @@ RuleEvaluation RuleEngine::evaluate(
         ev.block_ipv6_leak = matched_app->block_ipv6_leak;
         ev.force_vpn_dns = matched_app->force_vpn_dns;
         target_sel = matched_app->target_adapter;
-        ev.reason = "Matched App Rule";
+        ev.reason = inherited ? "Inherited from parent app rule" : "Matched App Rule";
     } else {
         // Check temporary prompt decisions
         auto now = std::chrono::steady_clock::now();

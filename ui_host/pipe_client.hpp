@@ -36,6 +36,7 @@ public:
 
 private:
     bool ensure_connected(std::string& out_error);
+    static bool pipe_server_is_privileged(HANDLE pipe);
     static std::string generate_random_token();
 
     std::mutex mu_;

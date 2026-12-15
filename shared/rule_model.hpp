@@ -237,6 +237,7 @@ struct AppRule {
     bool block_ipv6_leak = true;
     bool force_vpn_dns = true;
     bool kill_existing_on_drop = true;
+    bool include_children = true; // Programs this app starts (terminals, git, node, helpers) get the same rule
     std::string notes;
     uint64_t hit_count = 0;
     uint64_t blocked_count = 0;
@@ -256,6 +257,7 @@ inline void to_json(nlohmann::json& j, const AppRule& r) {
         {"block_ipv6_leak", r.block_ipv6_leak},
         {"force_vpn_dns", r.force_vpn_dns},
         {"kill_existing_on_drop", r.kill_existing_on_drop},
+        {"include_children", r.include_children},
         {"notes", r.notes},
         {"hit_count", r.hit_count},
         {"blocked_count", r.blocked_count}
@@ -275,6 +277,7 @@ inline void from_json(const nlohmann::json& j, AppRule& r) {
     r.block_ipv6_leak = j.value("block_ipv6_leak", true);
     r.force_vpn_dns = j.value("force_vpn_dns", true);
     r.kill_existing_on_drop = j.value("kill_existing_on_drop", true);
+    r.include_children = j.value("include_children", true);
     r.notes = j.value("notes", "");
     r.hit_count = j.value("hit_count", uint64_t{0});
     r.blocked_count = j.value("blocked_count", uint64_t{0});

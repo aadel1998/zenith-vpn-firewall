@@ -141,6 +141,12 @@ void DivertEngine::stop() {
     if (net_thread_.joinable()) net_thread_.join();
     if (udp_rx_thread_.joinable()) udp_rx_thread_.join();
 
+    // DNS forwarders are detached threads that use `this` and net_handle_. Their recv timeout is
+    // 2.5 s, so wait for them before closing handles; otherwise they touch freed memory.
+    for (int i = 0; i < 40 && g_dns_workers.load() > 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
     if (socket_handle_ != INVALID_HANDLE_VALUE) {
         WinDivertClose(socket_handle_);
         socket_handle_ = INVALID_HANDLE_VALUE;
@@ -537,20 +543,33 @@ void DivertEngine::handle_dns_query_async(
                  qname = std::move(qname), is_vpn]() {
 
         SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        bool pinned_to_target = false;
         if (s != INVALID_SOCKET) {
             DWORD if_net = htonl(target_if_index);
-            setsockopt(s, IPPROTO_IP, IP_UNICAST_IF, reinterpret_cast<const char*>(&if_net), sizeof(if_net));
+            bool unicast_if_ok = setsockopt(s, IPPROTO_IP, IP_UNICAST_IF,
+                                            reinterpret_cast<const char*>(&if_net), sizeof(if_net)) == 0;
 
             SOCKADDR_IN local_addr{};
             local_addr.sin_family = AF_INET;
             if (!target_local_ip.empty() && inet_pton(AF_INET, target_local_ip.c_str(), &local_addr.sin_addr) == 1) {
                 local_addr.sin_port = 0;
                 if (bind(s, reinterpret_cast<const SOCKADDR*>(&local_addr), sizeof(local_addr)) == 0) {
+                    pinned_to_target = unicast_if_ok;
                     int nl = sizeof(local_addr);
                     if (getsockname(s, reinterpret_cast<SOCKADDR*>(&local_addr), &nl) == 0) {
                         register_self_port(IPPROTO_UDP, ntohs(local_addr.sin_port));
                     }
                 }
+            }
+
+            // A VPN_ONLY query that could not be pinned to the VPN would leave over the default
+            // route (the ISP). Drop it instead; the app sees a timeout, not a DNS leak.
+            if (is_vpn && !pinned_to_target) {
+                if (local_addr.sin_port != 0) unregister_self_port(IPPROTO_UDP, ntohs(local_addr.sin_port));
+                closesocket(s);
+                blocked_pkts_.fetch_add(1, std::memory_order_relaxed);
+                g_dns_workers.fetch_sub(1);
+                return;
             }
 
             SOCKADDR_IN dns_dst{};
@@ -847,7 +866,7 @@ void DivertEngine::network_packet_loop() {
                 WinDivertSend(net_handle_, pkt.data(), recv_len, nullptr, &addr);
                 continue;
             }
-            auto ev6 = rule_engine_.evaluate(owner.exe_path, owner.process_name, 0, dst_port_host, "");
+            auto ev6 = rule_engine_.evaluate(owner.exe_path, owner.process_name, 0, dst_port_host, "", owner.pid);
             if (ev6.should_block_now || (ev6.action == RuleAction::VPN_ONLY && ev6.block_ipv6_leak &&
                                          (!ev6.resolved_adapter || !ev6.resolved_adapter->has_ipv6))) {
                 blocked_pkts_.fetch_add(1, std::memory_order_relaxed);
@@ -892,7 +911,7 @@ void DivertEngine::network_packet_loop() {
         if (udp && dst_port_host == 53 && payload && payload_len >= 12) {
             auto q = DnsSniInspector::parse_dns_query(static_cast<const uint8_t*>(payload), payload_len);
             if (q) {
-                auto ev = rule_engine_.evaluate(owner.exe_path, owner.process_name, ip->DstAddr, 53, q->qname);
+                auto ev = rule_engine_.evaluate(owner.exe_path, owner.process_name, ip->DstAddr, 53, q->qname, owner.pid);
                 if (ev.should_block_now) {
                     blocked_pkts_.fetch_add(1, std::memory_order_relaxed);
                     auto refused = DnsSniInspector::build_dns_refused_response(static_cast<const uint8_t*>(payload), payload_len);
@@ -956,7 +975,7 @@ void DivertEngine::network_packet_loop() {
 
         // Lookup any previously learned domain for dst_ip
         std::string cached_domain = domain_cache_.lookup_v4(ip->DstAddr).value_or("");
-        auto ev = rule_engine_.evaluate(owner.exe_path, owner.process_name, ip->DstAddr, dst_port_host, cached_domain);
+        auto ev = rule_engine_.evaluate(owner.exe_path, owner.process_name, ip->DstAddr, dst_port_host, cached_domain, owner.pid);
         auto cfg = rule_engine_.get_config();
 
         // Handle interactive PROMPT mode
