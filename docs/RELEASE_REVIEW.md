@@ -14,7 +14,7 @@ The Windows 11 maintenance session used a separate candidate engine with a watch
 
 ## Observed results
 
-- Native tests passed 22 cases and 237 assertions. Elevated tests passed 3 cases and 29 assertions. The candidate executable hashes were checked against the tested build.
+- Native tests passed 23 cases and 239 assertions locally. Elevated tests passed 3 cases and 29 assertions. The candidate executable hashes were checked against the tested build.
 - With ExpressVPN disconnected, the adapter was offline, Zenith reported down and Windows selected Wi-Fi. The locked Edge browser, Antigravity, its curl child and a separate locked parent’s child lost access. Unlocked curl and PowerShell still worked. The long download reset after 1,613,025 bytes.
 - After reconnection, both split default routes and the selected ExpressVPN interface returned. Separate probes in the same session confirmed internet access for all four, including an established Edge network-service HTTPS connection. The original monitor incorrectly timed out because the disconnected adapter retained a metric-9000 default route. The corrected monitor checks the selected route and is covered by offline tests. It has not been rerun through a complete live cycle.
 - One of 72 post-reconnection Antigravity self probes returned no address. Its child and both curl checks succeeded. The sample took about 18 seconds, including process startup and sequential requests. The next sample succeeded. The original probe discarded the error, so the cause remains unknown. New logs distinguish process errors, malformed output, HTTP errors and network failures, with elapsed time. A failed fetch alone does not prove a firewall block.

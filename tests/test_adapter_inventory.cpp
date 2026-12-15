@@ -46,23 +46,36 @@ TEST_CASE("Classify ExpressVPN, Windscribe, Hide.me, Hotspot, Tailscale, WireSoc
     CHECK(cat == AdapterCategory::PHYSICAL_WAN);
 }
 
+TEST_CASE("Hyper-V Ethernet stays virtual on hosted Windows runners") {
+    std::string tag, display;
+    AdapterCategory cat;
+    AdapterInventory::classify_adapter("Ethernet", "Microsoft Hyper-V Network Adapter",
+                                       IF_TYPE_ETHERNET_CSMACD, tag, display, cat);
+    CHECK(tag == "hyperv");
+    CHECK(cat == AdapterCategory::VIRTUAL_OTHER);
+}
+
 TEST_CASE("Live AdapterInventory::scan discovers adapters on host machine") {
     AdapterInventory inv;
     auto list = inv.scan();
     CHECK(list.size() > 0);
 
-    bool found_any_physical_or_vpn = false;
+    bool found_host_interface = false;
     for (const auto& a : list) {
         CHECK(a.description.find("QoS Packet Scheduler") == std::string::npos);
         CHECK(a.description.find("Packet Filter Driver") == std::string::npos);
         CHECK(a.description.find("LightWeight Filter") == std::string::npos);
-        if (a.category == AdapterCategory::PHYSICAL_WAN ||
-            a.category == AdapterCategory::VPN_COMMERCIAL ||
-            a.category == AdapterCategory::VPN_TUNNEL) {
-            found_any_physical_or_vpn = true;
+        // A VM may have only a virtual NIC. An offline vendor placeholder
+        // or the loopback adapter must not satisfy the discovery check.
+        if (!a.is_installed_only && a.if_index != 0 && a.vendor_tag != "loopback" &&
+            (a.category == AdapterCategory::PHYSICAL_WAN ||
+             a.category == AdapterCategory::VPN_COMMERCIAL ||
+             a.category == AdapterCategory::VPN_TUNNEL ||
+             (a.is_up && (a.has_ipv4 || a.has_ipv6)))) {
+            found_host_interface = true;
         }
     }
-    CHECK(found_any_physical_or_vpn);
+    CHECK(found_host_interface);
 }
 
 TEST_CASE("Auto-picked Primary VPN skips mesh networks without an exit node") {
