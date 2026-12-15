@@ -92,8 +92,26 @@ function Probe([string]$Phase) {
     $childIp = Get-PublicIp { & $script:Parent /c 'curl.exe -s -m 10 https://api.ipify.org' }
     $curlIp = Get-PublicIp { & curl.exe -s -m 10 https://api.ipify.org }
     $psIp = Get-PublicIp { Invoke-RestMethod https://api.ipify.org -TimeoutSec 10 }
-    Log ("[{0}] edge(locked)={1} | child_of_locked={2} | curl(free)={3} | powershell(free)={4}" -f `
-        $Phase, $edgeIp, $childIp, $curlIp, $psIp)
+    $ag = Get-AntigravityIps 10
+    Log ("[{0}] edge(locked)={1} | child_of_locked={2} | antigravity(locked)={3} | antigravity_child={4} | curl(free)={5} | powershell(free)={6}" -f `
+        $Phase, $edgeIp, $childIp, $ag.Self, $ag.Child, $curlIp, $psIp)
+}
+
+# Antigravity is an Electron app: with ELECTRON_RUN_AS_NODE=1 its own Antigravity.exe runs a
+# script, so we can make the real locked exe fetch the IP, and start curl.exe as its child.
+function Get-AntigravityIps([int]$TimeoutSec = 6) {
+    if (-not $script:AgExe) { return @{ Self = 'n/a'; Child = 'n/a' } }
+    $env:ELECTRON_RUN_AS_NODE = '1'
+    try {
+        $ms = $TimeoutSec * 1000
+        $self = Get-PublicIp { & $script:AgExe -e ("const c=new AbortController();setTimeout(()=>c.abort(),$ms);" +
+            "fetch('https://api.ipify.org',{signal:c.signal}).then(r=>r.text()).then(t=>console.log(t)).catch(()=>console.log(''))") }
+        $child = Get-PublicIp { & $script:AgExe -e ("const r=require('child_process').spawnSync('curl.exe',['-s','-m','$TimeoutSec','https://api.ipify.org']);" +
+            "console.log(String(r.stdout||'').trim())") }
+    } finally {
+        Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+    }
+    return @{ Self = $self; Child = $child }
 }
 
 function Show-Note([string]$text, [int]$seconds = 25) {
@@ -113,10 +131,15 @@ function Watch-Drop {
 
     # A long download started by the locked parent BEFORE the drop. It must be cut when the VPN
     # drops (existing connections are killed), not keep flowing over Wi-Fi.
+    # 50 MB at 40 KB/s takes ~20 minutes, so it is still running when the VPN drops.
+    # (The 200 MB size used before is refused by the server, so the "download" ended at once.)
+    # The file grows as data arrives, so its size shows whether bytes still flow after the drop.
     $dl = Join-Path $env:TEMP 'zenith_live_download.txt'
-    Remove-Item $dl -ErrorAction SilentlyContinue
-    $dlProc = Start-Process $script:Parent -ArgumentList '/c', ('curl.exe -s -o NUL --limit-rate 40k -m ' + ($WatchSeconds + 30) +
-        ' -w "bytes=%{size_download} exit=%{exitcode}" https://speed.cloudflare.com/__down?bytes=200000000 > "' + $dl + '" 2>&1') `
+    $script:dlProgress = Join-Path $env:TEMP 'zenith_live_download.bin'
+    $dlProgress = $script:dlProgress
+    Remove-Item $dl, $dlProgress -ErrorAction SilentlyContinue
+    $dlProc = Start-Process $script:Parent -ArgumentList '/c', ('curl.exe -s -o "' + $dlProgress + '" --limit-rate 40k -m ' + ($WatchSeconds + 30) +
+        ' -w "bytes=%{size_download} exit=%{exitcode} error=%{errormsg}" "https://speed.cloudflare.com/__down?bytes=50000000" > "' + $dl + '" 2>&1') `
         -WindowStyle Hidden -PassThru
     Log 'watch: long download started by the locked parent'
 
@@ -134,8 +157,11 @@ function Watch-Drop {
         try { $vpnUp = (Invoke-Rpc 'get_snapshot' -TimeoutMs 5000).result.status.active_primary_vpn_up } catch { $vpnUp = 'RPC_FAIL' }
         $child = Quick-Ip { & $script:Parent /c 'curl.exe -s -m 5 https://api.ipify.org' }
         $free = Quick-Ip { & curl.exe -s -m 5 https://api.ipify.org }
+        $ag = Get-AntigravityIps 5
         $dlState = if ($dlProc.HasExited) { 'ENDED' } else { 'running' }
-        Log ("watch t={0,3}s vpn_up={1,-5} child_of_locked={2,-15} curl(free)={3,-15} long_download={4}" -f $t, $vpnUp, $child, $free, $dlState)
+        $dlBytes = (Get-Item $dlProgress -ErrorAction SilentlyContinue).Length
+        Log ("watch t={0,3}s vpn_up={1,-5} child_of_locked={2,-15} antigravity={3,-15} antigravity_child={4,-15} curl(free)={5,-15} download={6} bytes={7}" -f `
+            $t, $vpnUp, $child, $ag.Self, $ag.Child, $free, $dlState, $dlBytes)
         Start-Sleep 2
     }
     if (-not $dlProc.HasExited) { try { $dlProc.Kill() } catch {} }
@@ -155,6 +181,10 @@ if (Get-Process ZenithEngine -ErrorAction SilentlyContinue) {
 
 $script:Parent = Join-Path $Build 'zparent.exe'
 Copy-Item "$env:SystemRoot\System32\cmd.exe" $script:Parent -Force
+
+$agDir = Join-Path $env:LOCALAPPDATA 'Programs\Antigravity'
+$script:AgExe = if (Test-Path (Join-Path $agDir 'Antigravity.exe')) { Join-Path $agDir 'Antigravity.exe' } else { $null }
+Log ("antigravity: " + $(if ($script:AgExe) { $script:AgExe } else { 'not installed, skipped' }))
 
 $adapters = Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object { "$($_.Name)[$($_.ifIndex)]" }
 Log ("adapters up: " + ($adapters -join ', '))
@@ -193,7 +223,14 @@ try {
     $parentRule = $common.Clone()
     $parentRule += @{ id = 'live_test_parent'; display_name = 'Locked parent (live test)'; match_type = 'EXACT_PATH';
                       pattern = $script:Parent; raw_path_hint = $script:Parent }
-    foreach ($rule in @($edgeRule, $parentRule)) {
+    $rules = @($edgeRule, $parentRule)
+    if ($script:AgExe) {
+        $agRule = $common.Clone()
+        $agRule += @{ id = 'live_test_antigravity'; display_name = 'Antigravity (live test)'; match_type = 'FOLDER_TREE';
+                      pattern = '%LOCALAPPDATA%\Programs\Antigravity\*'; raw_path_hint = $script:AgExe }
+        $rules += $agRule
+    }
+    foreach ($rule in $rules) {
         $r = Invoke-Rpc 'upsert_app_rule' @{ rule = $rule } -TimeoutMs 20000
         Log "add rule $($rule.id) ok=$($r.ok) $($r.error)"
     }
@@ -210,7 +247,7 @@ try {
     $st = (Invoke-Rpc 'get_snapshot').result.status
     Log ("after probe: rpc_alive=yes routed_pkts={0} blocked_pkts={1}" -f $st.total_vpn_routed_packets, $st.total_blocked_packets)
 
-    foreach ($id in 'live_test_edge', 'live_test_parent') {
+    foreach ($id in 'live_test_edge', 'live_test_parent', 'live_test_antigravity') {
         try { $null = Invoke-Rpc 'delete_app_rule' @{ id = $id } -TimeoutMs 20000 } catch { Log "delete $id failed: $_" }
     }
     try { $null = Invoke-Rpc 'shutdown_engine' } catch { Log "shutdown rpc failed: $_" }
