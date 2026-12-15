@@ -1,7 +1,7 @@
 # Zenith VPN Firewall
 
-Choose the VPN that an app or website should use on Windows.  
-Lock an app and the programs it starts, including terminals and tools.  
+Choose the VPN that an app or website should use on Windows.<br>
+Lock an app and the programs it starts, including terminals and tools.<br>
 If the VPN drops, Zenith aims to block those connections while leaving other apps online.
 
 **1.0.0 candidate.** Live drop and recovery testing is pending. Verify with a non-sensitive app before relying on a rule.

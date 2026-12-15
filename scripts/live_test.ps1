@@ -32,7 +32,6 @@ if ((Get-Process ZenithEngine -ErrorAction SilentlyContinue) -or
 }
 $Build = Join-Path $Root 'build'
 $Result = Join-Path $Build 'live_test_result.txt'
-$Engine = Join-Path $Build 'ZenithEngine.exe'
 $Pipe = 'ZenithStudioFirewallIPC'
 
 # Run this script as your normal user. Only the engine runs as admin (one UAC prompt):
@@ -217,10 +216,10 @@ Set-Content $tokFile $script:Token -NoNewline -Encoding ascii
 
 $exitCode = 0
 try {
-    # One elevated cmd starts the engine and is also the watchdog: after MaxSeconds it force-stops
-    # the engine, even if this script, PowerShell or the network freezes.
-    $launch = "start `"`" /b `"$Engine`" --token-file `"$tokFile`" & timeout /t $MaxSeconds /nobreak >nul & taskkill /F /IM ZenithEngine.exe"
-    $script:Dog = Start-Process cmd.exe -ArgumentList '/c', $launch -Verb RunAs -WorkingDirectory $Build -WindowStyle Hidden -PassThru
+    # This elevated process owns only its test child and exits as soon as the child does.
+    $watchdog = Join-Path $PSScriptRoot 'live_watchdog.ps1'
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -TokenFile "{1}" -MaxSeconds {2}' -f $watchdog, $tokFile, $MaxSeconds
+    $script:Dog = Start-Process powershell.exe -ArgumentList $arguments -Verb RunAs -WorkingDirectory $Build -WindowStyle Hidden -PassThru
     Log "engine started as admin; watchdog force-stops it after $MaxSeconds s"
     $up = $false
     for ($i = 0; $i -lt 150; $i++) { if (Test-Path "\\.\pipe\$Pipe") { $up = $true; break }; Start-Sleep 1 }
