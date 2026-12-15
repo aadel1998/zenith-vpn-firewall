@@ -82,7 +82,7 @@ export const SettingsView: React.FC<Props> = ({
   return (
     <div className="space-y-5 max-w-4xl">
       <div className="flex items-center gap-2">
-        <h2 className="text-base font-bold text-white">Settings · Zenith VPN 1.0.0</h2>
+        <h2 className="text-base font-bold text-white">Settings · Zenith VPN 1.0.1</h2>
         <InfoTip
           side="bottom"
           text="Configure global leak guards, portable rule import/export across computers, or optional LocalSystem service mode."

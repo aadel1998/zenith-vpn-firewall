@@ -1,4 +1,4 @@
-# Zenith VPN 1.0.0 candidate review
+# Zenith VPN 1.0.1 review
 
 The Windows 11 maintenance session used a separate candidate engine with a watchdog. The original service was restored and rule file hashes matched. No production binary was replaced.
 
