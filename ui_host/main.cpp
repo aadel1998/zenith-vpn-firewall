@@ -208,13 +208,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
     state.bridge->initialize(dev_url);
 
     // Connect or auto-launch elevated engine in background
+    std::thread startup;
     if (!no_auto_elevate) {
-        std::thread([&state]() {
+        startup = std::thread([&state]() {
             if (!state.pipe.is_engine_reachable()) {
                 std::string err;
                 state.pipe.launch_elevated_engine(err);
             }
-        }).detach();
+        });
     }
 
     MSG msg{};
@@ -223,6 +224,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
         DispatchMessageW(&msg);
     }
 
+    if (startup.joinable()) startup.join();
     // If running portable engine spawned by us, request clean shutdown on UI close
     // (Installed Windows Service ignores shutdown or stays active as background firewall)
     auto st = state.pipe.call("get_snapshot");
