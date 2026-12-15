@@ -483,13 +483,31 @@ std::optional<AdapterInfo> AdapterInventory::resolve_selector(
 
     const AdapterSelector& eff = (selector.mode == SelectorMode::PRIMARY_VPN) ? primary_vpn_selector : selector;
 
-    // If Primary VPN is unconfigured, auto-pick best connected VPN if one exists
+    // If Primary VPN is unconfigured, auto-pick the best connected *internet* VPN.
+    // Mesh networks (Tailscale, ZeroTier) are tunnels too, but without an exit node they only
+    // reach your own devices. Picking one would make "VPN only" apps look protected while they
+    // either have no internet or get a transient default route through the mesh.
     if (eff.vendor_tag.empty() && eff.description_pattern.empty() && eff.preferred_guid.empty() && eff.alias_pattern.empty()) {
+        const AdapterInfo* best = nullptr;
+        int best_score = -1;
         for (const auto& a : adapters) {
-            if (a.is_up && (a.category == AdapterCategory::VPN_COMMERCIAL || a.category == AdapterCategory::VPN_TUNNEL || a.category == AdapterCategory::VPN_RAS)) {
-                return a;
+            if (!a.is_up || !a.has_ipv4) continue;
+            if (a.category != AdapterCategory::VPN_COMMERCIAL && a.category != AdapterCategory::VPN_TUNNEL &&
+                a.category != AdapterCategory::VPN_RAS) {
+                continue;
+            }
+            const bool mesh = (a.vendor_tag == "tailscale" || a.vendor_tag == "zerotier");
+            if (mesh && !a.has_default_v4_route) continue; // mesh without exit node
+            int score = 0;
+            if (a.has_default_v4_route) score += 100;    // the VPN that actually carries internet traffic
+            if (a.category == AdapterCategory::VPN_COMMERCIAL) score += 20;
+            if (a.category == AdapterCategory::VPN_RAS) score += 10;
+            if (score > best_score) {
+                best_score = score;
+                best = &a;
             }
         }
+        if (best) return *best;
         return std::nullopt;
     }
 

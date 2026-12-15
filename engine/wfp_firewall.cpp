@@ -199,30 +199,37 @@ void WfpFirewall::clear_session_filters(HANDLE engine, std::vector<uint64_t>& id
 bool WfpFirewall::purge_all_zenith_filters(std::string& out_error) {
     if (!persistent_engine_) return true;
 
-    FWPM_FILTER_ENUM_TEMPLATE0 tmpl{};
-    tmpl.providerKey = const_cast<GUID*>(&kProviderGuid);
-    tmpl.enumType = FWP_FILTER_ENUM_OVERLAPPING;
-    tmpl.actionMask = 0xFFFFFFFFu;
+    // Delete the filters we know about first.
+    clear_session_filters(persistent_engine_, persistent_filter_ids_);
 
+    // Then sweep for leftovers (an earlier crash, or a run whose ID list is gone). The old code
+    // used an enum template with providerKey + FWP_FILTER_ENUM_OVERLAPPING and no layer, which
+    // returned nothing, so filters survived a clean shutdown and kept apps blocked until reboot.
+    // Enumerate everything and match our provider ourselves; delete only after enumerating.
     HANDLE enum_handle = nullptr;
-    DWORD err = FwpmFilterCreateEnumHandle0(persistent_engine_, &tmpl, &enum_handle);
+    DWORD err = FwpmFilterCreateEnumHandle0(persistent_engine_, nullptr, &enum_handle);
     if (err != ERROR_SUCCESS) {
         out_error = format_wfp_error(err, "FwpmFilterCreateEnumHandle0");
         return false;
     }
 
+    std::vector<UINT64> ours;
     FWPM_FILTER0** filters = nullptr;
     UINT32 num_entries = 0;
-    while (FwpmFilterEnum0(persistent_engine_, enum_handle, 128, &filters, &num_entries) == ERROR_SUCCESS && num_entries > 0) {
+    while (FwpmFilterEnum0(persistent_engine_, enum_handle, 256, &filters, &num_entries) == ERROR_SUCCESS && num_entries > 0) {
         for (UINT32 i = 0; i < num_entries; ++i) {
             if (filters[i] && filters[i]->providerKey && IsEqualGUID(*filters[i]->providerKey, kProviderGuid)) {
-                FwpmFilterDeleteById0(persistent_engine_, filters[i]->filterId);
+                ours.push_back(filters[i]->filterId);
             }
         }
         FwpmFreeMemory0(reinterpret_cast<void**>(&filters));
         filters = nullptr;
     }
     FwpmFilterDestroyEnumHandle0(persistent_engine_, enum_handle);
+
+    for (UINT64 id : ours) {
+        FwpmFilterDeleteById0(persistent_engine_, id);
+    }
     persistent_filter_ids_.clear();
     dynamic_filter_ids_.clear();
     return true;
@@ -764,13 +771,9 @@ std::vector<WfpFirewall::FilterAuditEntry> WfpFirewall::audit_active_filters() c
     std::vector<FilterAuditEntry> entries;
     if (!persistent_engine_) return entries;
 
-    FWPM_FILTER_ENUM_TEMPLATE0 tmpl{};
-    tmpl.providerKey = const_cast<GUID*>(&kProviderGuid);
-    tmpl.enumType = FWP_FILTER_ENUM_OVERLAPPING;
-    tmpl.actionMask = 0xFFFFFFFFu;
-
+    // No template: the provider+OVERLAPPING template returned nothing (see purge_all_zenith_filters).
     HANDLE enum_handle = nullptr;
-    if (FwpmFilterCreateEnumHandle0(persistent_engine_, &tmpl, &enum_handle) != ERROR_SUCCESS) {
+    if (FwpmFilterCreateEnumHandle0(persistent_engine_, nullptr, &enum_handle) != ERROR_SUCCESS) {
         return entries;
     }
 

@@ -64,3 +64,38 @@ TEST_CASE("Live AdapterInventory::scan discovers adapters on host machine") {
     }
     CHECK(found_any_physical_or_vpn);
 }
+
+TEST_CASE("Auto-picked Primary VPN skips mesh networks without an exit node") {
+    auto mk = [](const std::string& tag, AdapterCategory cat, uint32_t idx, bool up, bool def_route) {
+        AdapterInfo a;
+        a.vendor_tag = tag;
+        a.display_name = tag;
+        a.category = cat;
+        a.if_index = idx;
+        a.is_up = up;
+        a.has_ipv4 = up;
+        a.has_default_v4_route = def_route;
+        return a;
+    };
+    AdapterSelector unset; // PRIMARY_VPN with nothing chosen
+
+    // Only Tailscale up (no exit node): there is no internet VPN
+    std::vector<AdapterInfo> list = {
+        mk("tailscale", AdapterCategory::VPN_TUNNEL, 58, true, false),
+        mk("expressvpn", AdapterCategory::VPN_COMMERCIAL, 11, false, false),
+        mk("wifi", AdapterCategory::PHYSICAL_WAN, 28, true, true),
+    };
+    CHECK_FALSE(AdapterInventory::resolve_selector(unset, unset, list).has_value());
+
+    // ExpressVPN connects: it is chosen, not Tailscale
+    list[1] = mk("expressvpn", AdapterCategory::VPN_COMMERCIAL, 11, true, true);
+    auto pick = AdapterInventory::resolve_selector(unset, unset, list);
+    REQUIRE(pick.has_value());
+    CHECK(pick->if_index == 11);
+
+    // Tailscale with an exit node counts as an internet VPN
+    std::vector<AdapterInfo> exit_node = {mk("tailscale", AdapterCategory::VPN_TUNNEL, 58, true, true)};
+    auto pick2 = AdapterInventory::resolve_selector(unset, unset, exit_node);
+    REQUIRE(pick2.has_value());
+    CHECK(pick2->if_index == 58);
+}
