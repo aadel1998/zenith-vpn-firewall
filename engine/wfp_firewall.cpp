@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <sstream>
 
 #include "adapter_inventory.hpp"
@@ -115,6 +116,9 @@ bool WfpFirewall::initialize(std::string& out_error) {
 
     FWPM_SESSION0 dyn_sess{};
     dyn_sess.flags = FWPM_SESSION_FLAG_DYNAMIC;
+    // Never wait forever for BFE's write lock: fail the call after 5 s instead of
+    // freezing the engine (and every new connection on the PC) behind it.
+    dyn_sess.txnWaitTimeoutInMSec = 5000;
     dyn_sess.displayData.name = const_cast<wchar_t*>(L"Zenith Dynamic Firewall Session");
     DWORD err = FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &dyn_sess, &dynamic_engine_);
     if (err != ERROR_SUCCESS) {
@@ -124,6 +128,7 @@ bool WfpFirewall::initialize(std::string& out_error) {
 
     FWPM_SESSION0 pers_sess{};
     pers_sess.flags = 0;
+    pers_sess.txnWaitTimeoutInMSec = 5000;
     pers_sess.displayData.name = const_cast<wchar_t*>(L"Zenith Persistent KillSwitch Session");
     err = FwpmEngineOpen0(nullptr, RPC_C_AUTHN_WINNT, nullptr, &pers_sess, &persistent_engine_);
     if (err != ERROR_SUCCESS) {
@@ -556,17 +561,28 @@ bool WfpFirewall::sync_rules(
         return false;
     }
 
+    // A WFP transaction takes BFE's write lock for its session. Writing through the OTHER session
+    // while it is open waits on that lock: the old code added dynamic-session filters inside the
+    // persistent-session transaction, so as soon as a VPN was up (the only time dynamic permits
+    // exist) the engine froze, and with it every new connection on the PC.
+    // So: persistent filters in one transaction, then dynamic filters in their own transaction.
+    // Dynamic work is queued here and replayed after the persistent commit.
+    std::vector<std::function<void()>> dynamic_ops;
+
     DWORD tx_err = FwpmTransactionBegin0(persistent_engine_, 0);
     if (tx_err != ERROR_SUCCESS) {
-        out_error = format_wfp_error(tx_err, "FwpmTransactionBegin0");
+        out_error = format_wfp_error(tx_err, "FwpmTransactionBegin0(persistent)");
         return false;
     }
 
-    clear_session_filters(dynamic_engine_, dynamic_filter_ids_);
     clear_session_filters(persistent_engine_, persistent_filter_ids_);
 
     if (!config.settings.protection_enabled) {
         FwpmTransactionCommit0(persistent_engine_);
+        if (FwpmTransactionBegin0(dynamic_engine_, 0) == ERROR_SUCCESS) {
+            clear_session_filters(dynamic_engine_, dynamic_filter_ids_);
+            FwpmTransactionCommit0(dynamic_engine_);
+        }
         return true;
     }
 
@@ -663,25 +679,45 @@ bool WfpFirewall::sync_rules(
                                       rule.allow_lan, true, 3, use_persistent_fallback);
 
                 if (vpn_up) {
+                    const uint64_t luid = target->luid;
+                    const bool allow_lan = rule.allow_lan;
+                    const bool permit_v6 = !rule.block_ipv6_leak || target->has_ipv6;
                     if (target->is_default_route || !divert_steering_active) {
                         // Fast-path native LUID lock: app may ONLY transmit through target->luid!
-                        add_app_interface_permit_filters(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel,
-                                                         target->luid, rule.allow_lan,
-                                                         !rule.block_ipv6_leak || target->has_ipv6, 10);
+                        dynamic_ops.push_back([this, wexe, wlabel, luid, allow_lan, permit_v6]() {
+                            add_app_interface_permit_filters(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel,
+                                                             luid, allow_lan, permit_v6, 10);
+                        });
                     } else {
                         // Cross-interface WinDivert steering active: permit at ALE so WinDivert intercepts at IPPACKET
                         // and redirects via Loopback NAT -> IP_UNICAST_IF socket bound to target VPN.
-                        add_app_any_permit_filter(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel,
-                                                  !rule.block_ipv6_leak || target->has_ipv6, 10);
                         // Inbound is not steered, so it must stay locked to the VPN interface.
-                        add_app_interface_permit_filters(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel,
-                                                         target->luid, rule.allow_lan,
-                                                         !rule.block_ipv6_leak || target->has_ipv6, 10);
+                        dynamic_ops.push_back([this, wexe, wlabel, luid, allow_lan, permit_v6]() {
+                            add_app_any_permit_filter(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel, permit_v6, 10);
+                            add_app_interface_permit_filters(dynamic_engine_, dynamic_filter_ids_, wexe, wlabel,
+                                                             luid, allow_lan, permit_v6, 10);
+                        });
                     }
                 }
             }
         }
     }
+
+    // Persistent half done: commit it before touching the dynamic session.
+    DWORD commit_err = FwpmTransactionCommit0(persistent_engine_);
+    if (commit_err != ERROR_SUCCESS) {
+        FwpmTransactionAbort0(persistent_engine_);
+        out_error = format_wfp_error(commit_err, "FwpmTransactionCommit0(persistent)");
+        return false;
+    }
+
+    tx_err = FwpmTransactionBegin0(dynamic_engine_, 0);
+    if (tx_err != ERROR_SUCCESS) {
+        out_error = format_wfp_error(tx_err, "FwpmTransactionBegin0(dynamic)");
+        return false;
+    }
+    clear_session_filters(dynamic_engine_, dynamic_filter_ids_);
+    for (auto& op : dynamic_ops) op();
 
     // 2. Apply IP-level blocks for WebsiteRules whose target VPN is currently OFFLINE (or explicit BLOCK)
     for (const auto& [rule_id, ips] : blocked_domain_ips_v4) {
@@ -714,10 +750,10 @@ bool WfpFirewall::sync_rules(
         }
     }
 
-    DWORD commit_err = FwpmTransactionCommit0(persistent_engine_);
+    commit_err = FwpmTransactionCommit0(dynamic_engine_);
     if (commit_err != ERROR_SUCCESS) {
-        FwpmTransactionAbort0(persistent_engine_);
-        out_error = format_wfp_error(commit_err, "FwpmTransactionCommit0");
+        FwpmTransactionAbort0(dynamic_engine_);
+        out_error = format_wfp_error(commit_err, "FwpmTransactionCommit0(dynamic)");
         return false;
     }
 
