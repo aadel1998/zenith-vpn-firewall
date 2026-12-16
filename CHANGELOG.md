@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 (2026-12-16)
+
+- Search Help & setup and open the relevant screen from each topic.
+- Read plain-language tips with the mouse, keyboard or a tap. Escape dismisses tips.
+- Include the user guide in the Windows ZIP and show whether Child apps is on or off.
+
 ## 1.0.1 (2026-12-15)
 
 - Lock applications, helper processes, folders and websites to a selected Windows VPN.

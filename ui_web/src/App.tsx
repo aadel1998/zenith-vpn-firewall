@@ -6,6 +6,7 @@ import { DashboardView } from './components/DashboardView';
 import { DiagnosticsView } from './components/DiagnosticsView';
 import { LiveMonitorView } from './components/LiveMonitorView';
 import { SettingsView } from './components/SettingsView';
+import { HelpView } from './components/HelpView';
 import { Sidebar, type NavTab } from './components/Sidebar';
 import { InfoTip } from './components/Tooltip';
 import { VpnHeaderBar } from './components/VpnHeaderBar';
@@ -259,7 +260,8 @@ export function App() {
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto p-5">
+        <main key={activeTab} className="flex-1 overflow-y-auto p-5">
+          {activeTab === 'help' && <HelpView navigate={setActiveTab} />}
           {activeTab === 'dashboard' && (
             <DashboardView
               status={status}

@@ -99,7 +99,7 @@ export const LiveMonitorView: React.FC<Props> = ({ flows, onClearFlows, onQuickA
           <h2 className="text-base font-bold text-white">Live Connection Monitor</h2>
           <InfoTip
             side="bottom"
-            text="Real-time TCP, UDP & DNS flow log captured by WinDivert and WFP. Use quick actions on any row to lock or block an app."
+            text="Search for an app to see recent connections. Pause freezes the list while protection continues. Row actions change the app’s rules."
           />
         </div>
 
@@ -117,7 +117,7 @@ export const LiveMonitorView: React.FC<Props> = ({ flows, onClearFlows, onQuickA
               {paused ? 'Resume' : 'Pause'}
             </button>
           </Tooltip>
-          <Tooltip content="Clear log history">
+          <Tooltip content="Clear the entries shown in this window. Your rules stay in place.">
             <button
               onClick={onClearFlows}
               className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 border border-slate-700 text-slate-300 hover:text-white flex items-center gap-1.5"
@@ -210,7 +210,7 @@ export const LiveMonitorView: React.FC<Props> = ({ flows, onClearFlows, onQuickA
                             <Lock className="w-3 h-3" />
                           </button>
                         </Tooltip>
-                        <Tooltip content="Bypass VPN (Direct WAN)">
+                        <Tooltip content="Use the regular connection for this app. This can expose your usual public IP.">
                           <button
                             onClick={() => quickCreateRule(f, 'DIRECT_ONLY')}
                             aria-label="Bypass VPN"

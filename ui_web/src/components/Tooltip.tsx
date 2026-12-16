@@ -1,123 +1,108 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
 
+type Side = 'top' | 'bottom' | 'left' | 'right';
 interface TooltipProps {
   content: React.ReactNode;
   children: React.ReactNode;
-  side?: 'top' | 'bottom' | 'left' | 'right';
+  side?: Side;
   delayMs?: number;
+  interactive?: boolean;
 }
 
-export const Tooltip: React.FC<TooltipProps> = ({
-  content,
-  children,
-  side = 'top',
-  delayMs = 160,
-}) => {
-  const triggerRef = useRef<HTMLSpanElement | null>(null);
-  const timerRef = useRef<number | null>(null);
+export function Tooltip({ content, children, side = 'top', delayMs = 160, interactive }: TooltipProps) {
+  const id = useId();
+  const anchor = useRef<HTMLSpanElement>(null);
+  const bubble = useRef<HTMLDivElement>(null);
+  const timer = useRef<number | undefined>(undefined);
   const [visible, setVisible] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
-
-  const updatePos = () => {
-    const el = triggerRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const gap = 8;
-    let top = r.top - gap;
-    let left = r.left + r.width / 2;
-
-    if (side === 'bottom') {
-      top = r.bottom + gap;
-    } else if (side === 'left') {
-      top = r.top + r.height / 2;
-      left = r.left - gap;
-    } else if (side === 'right') {
-      top = r.top + r.height / 2;
-      left = r.right + gap;
-    }
-
-    // Clamp horizontally within viewport
-    const margin = 12;
-    left = Math.max(margin, Math.min(window.innerWidth - margin, left));
-    top = Math.max(margin, Math.min(window.innerHeight - margin, top));
-    setCoords({ top, left });
+  const cancel = () => window.clearTimeout(timer.current);
+  const hide = () => { cancel(); setVisible(false); };
+  const show = () => { cancel(); setVisible(true); };
+  const hover = () => { cancel(); timer.current = window.setTimeout(show, delayMs); };
+  const leave = () => {
+    cancel();
+    timer.current = window.setTimeout(() => {
+      if (!anchor.current?.contains(document.activeElement)) setVisible(false);
+    }, 140);
   };
 
-  const show = () => {
-    if (!content) return;
-    if (timerRef.current) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => {
-      updatePos();
-      setVisible(true);
-    }, delayMs);
-  };
-
-  const hide = () => {
-    if (timerRef.current) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setVisible(false);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current);
+  useEffect(() => cancel, []);
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const place = () => {
+      const box = bubble.current;
+      if (!anchor.current || !box) return;
+      const r = anchor.current.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) {
+        hide();
+        return;
+      }
+      const { width, height } = box.getBoundingClientRect();
+      const gap = 8;
+      let x = r.left + (r.width - width) / 2;
+      let y = r.top + (r.height - height) / 2;
+      if (side === 'left' || side === 'right') {
+        const right = innerWidth - r.right;
+        x = (side === 'right' ? right >= width + 16 : r.left < width + 16)
+          ? r.right + gap : r.left - gap - width;
+      } else {
+        const below = innerHeight - r.bottom;
+        y = (side === 'bottom' ? below >= height + 16 : r.top < height + 16)
+          ? r.bottom + gap : r.top - gap - height;
+      }
+      box.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + 'px';
+      box.style.top = Math.max(8, Math.min(y, innerHeight - height - 8)) + 'px';
     };
-  }, []);
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') hide(); };
+    const outside = (e: PointerEvent) => {
+      if (!anchor.current?.contains(e.target as Node) && !bubble.current?.contains(e.target as Node)) hide();
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    document.addEventListener('keydown', escape);
+    document.addEventListener('pointerdown', outside);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      document.removeEventListener('keydown', escape);
+      document.removeEventListener('pointerdown', outside);
+    };
+  }, [visible, side, content]);
 
-  const transformCls =
-    side === 'top'
-      ? '-translate-x-1/2 -translate-y-full'
-      : side === 'bottom'
-      ? '-translate-x-1/2'
-      : side === 'left'
-      ? '-translate-x-full -translate-y-1/2'
-      : '-translate-y-1/2';
-
+  const child = isValidElement<React.HTMLAttributes<HTMLElement>>(children) && typeof children.type === 'string'
+    ? cloneElement(children, { 'aria-describedby': id }) : children;
   return (
     <>
-      <span
-        ref={triggerRef}
-        onMouseEnter={show}
-        onMouseLeave={hide}
-        onFocus={show}
-        onBlur={hide}
-        className="inline-flex items-center"
-      >
-        {children}
+      <span ref={anchor} onMouseEnter={hover} onMouseLeave={leave} onFocus={show} onBlur={hide}
+        onClick={interactive ? e => { e.preventDefault(); e.stopPropagation(); show(); } : hide}
+        className="inline-flex items-center">
+        {child}
       </span>
-      {visible &&
-        content &&
-        createPortal(
-          <div
-            role="tooltip"
-            style={{ top: coords.top, left: coords.left }}
-            className={`fixed z-[100] pointer-events-none px-2.5 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700/80 shadow-xl shadow-black/60 backdrop-blur-md text-[11px] leading-snug text-slate-200 max-w-[260px] ${transformCls}`}
-          >
-            {content}
-          </div>,
-          document.body
-        )}
+      {content && createPortal(
+        <div id={id} ref={bubble} hidden={!visible} role="tooltip" onMouseEnter={cancel} onMouseLeave={leave}
+          className="fixed z-[100] max-w-[min(320px,calc(100vw-16px))] rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-xs leading-5 text-slate-100 shadow-xl wrap-anywhere">
+          {content}
+        </div>, document.body)}
     </>
   );
-};
-
-interface InfoTipProps {
-  text: React.ReactNode;
-  side?: 'top' | 'bottom' | 'left' | 'right';
 }
 
-export const InfoTip: React.FC<InfoTipProps> = ({ text, side = 'top' }) => (
-  <Tooltip content={text} side={side}>
-    <span
-      tabIndex={0}
-      aria-label="More information"
-      className="inline-flex items-center justify-center text-slate-500 hover:text-cyan-300 transition-colors cursor-help focus:outline-none"
-    >
-      <Info className="w-3.5 h-3.5" />
-    </span>
-  </Tooltip>
-);
+export function InfoTip({ text, side = 'top' }: { text: React.ReactNode; side?: Side }) {
+  return (
+    <Tooltip content={text} side={side} interactive>
+      <span role="button" tabIndex={0} aria-label="Show tip"
+        onKeyDown={e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.currentTarget.click();
+          }
+        }}
+        className="inline-flex items-center justify-center size-5 rounded-full text-slate-400 hover:text-cyan-300 cursor-help">
+        <Info className="size-4" aria-hidden="true" />
+      </span>
+    </Tooltip>
+  );
+}

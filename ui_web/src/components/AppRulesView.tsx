@@ -297,7 +297,7 @@ export const AppRulesView: React.FC<Props> = ({
           <h2 className="text-base font-bold text-white">Applications Firewall</h2>
           <InfoTip
             side="bottom"
-            text="Assign VPN routing, direct WAN bypass, or block behavior per app. VPN-Only apps lose all internet access immediately if their selected VPN goes offline."
+            text="Choose Lock an app, tick the apps you want and confirm. VPN Only blocks their internet access when the selected VPN goes offline."
           />
         </div>
 
@@ -400,8 +400,9 @@ export const AppRulesView: React.FC<Props> = ({
                 {/* Compact Guard Pills + Behavior + Target VPN */}
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex items-center gap-1 mr-1">
-                    <Tooltip content="Block IPv6 leaks when VPN is IPv4-only">
+                    <Tooltip content="Keep this on to stop the app using IPv6 when the VPN only supports IPv4.">
                       <button
+                        aria-pressed={rule.block_ipv6_leak}
                         onClick={() => onUpsertRule({ ...rule, block_ipv6_leak: !rule.block_ipv6_leak })}
                         className={`px-1.5 py-1 rounded-md text-[10px] font-semibold border flex items-center gap-1 ${
                           rule.block_ipv6_leak
@@ -414,8 +415,9 @@ export const AppRulesView: React.FC<Props> = ({
                       </button>
                     </Tooltip>
 
-                    <Tooltip content="Programs this app starts (terminal, git, node) get the same rule">
+                    <Tooltip content="Keep this on to apply the rule to programs launched by the app, such as a terminal or Git. It needs the running engine and WinDivert.">
                       <button
+                        aria-pressed={rule.include_children ?? true}
                         onClick={() => onUpsertRule({ ...rule, include_children: !(rule.include_children ?? true) })}
                         className={`px-1.5 py-1 rounded-md text-[10px] font-semibold border flex items-center gap-1 ${
                           rule.include_children ?? true
@@ -424,12 +426,13 @@ export const AppRulesView: React.FC<Props> = ({
                         }`}
                       >
                         <Network className="w-2.5 h-2.5" />
-                        Child apps
+                        Child apps {(rule.include_children ?? true) ? 'on' : 'off'}
                       </button>
                     </Tooltip>
 
-                    <Tooltip content="Route DNS queries inside target VPN tunnel">
+                    <Tooltip content="Use the selected VPN to look up website addresses. Windows can reuse cached results.">
                       <button
+                        aria-pressed={rule.force_vpn_dns}
                         onClick={() => onUpsertRule({ ...rule, force_vpn_dns: !rule.force_vpn_dns })}
                         className={`px-1.5 py-1 rounded-md text-[10px] font-semibold border flex items-center gap-1 ${
                           rule.force_vpn_dns
@@ -442,8 +445,9 @@ export const AppRulesView: React.FC<Props> = ({
                       </button>
                     </Tooltip>
 
-                    <Tooltip content={rule.allow_lan ? 'Local LAN allowed' : 'Local LAN blocked'}>
+                    <Tooltip content={rule.allow_lan ? 'Local devices such as printers are allowed. Click to restrict access.' : 'Local access is restricted. Click to allow printers and other nearby devices.'}>
                       <button
+                        aria-pressed={rule.allow_lan}
                         onClick={() => onUpsertRule({ ...rule, allow_lan: !rule.allow_lan })}
                         className={`px-1.5 py-1 rounded-md text-[10px] font-semibold border flex items-center gap-1 ${
                           rule.allow_lan
@@ -457,7 +461,7 @@ export const AppRulesView: React.FC<Props> = ({
                     </Tooltip>
                   </div>
 
-                  <select
+                  <select aria-label={`Rule for ${rule.display_name}`}
                     value={rule.action}
                     onChange={(e) => {
                       const nextAct = e.target.value as RuleAction;
@@ -498,7 +502,7 @@ export const AppRulesView: React.FC<Props> = ({
                     onChange={(v) => onUpsertRule({ ...rule, enabled: v })}
                   />
 
-                  <Tooltip content="Delete Rule">
+                  <Tooltip content="Remove this rule immediately. To pause it temporarily, use the switch instead.">
                     <button
                       onClick={() => onDeleteRule(rule.id)}
                       aria-label="Delete rule"
@@ -521,9 +525,9 @@ export const AppRulesView: React.FC<Props> = ({
             <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-bold text-white">Lock an app</h3>
-                <InfoTip text="Pick a running process, installed app, or browse any .exe or folder." />
+                <InfoTip text="Tick one or more boxes to lock apps to the primary VPN. Select a row to customize one rule. If an app is missing, use Browse .exe." />
               </div>
-              <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-white">
+              <button aria-label="Close app picker" onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -568,6 +572,11 @@ export const AppRulesView: React.FC<Props> = ({
               </div>
             </div>
 
+            <p className="px-5 pt-3 text-xs leading-5 text-slate-300">
+              {pickerTab === 'CUSTOM'
+                ? 'Choose VPN Only to block internet access when the selected VPN is offline.'
+                : 'Tick boxes to lock several apps at once. Select an app name to customize its rule.'}
+            </p>
             {pickerTab !== 'CUSTOM' ? (
               <div className="p-4 flex-1 overflow-hidden flex flex-col gap-3">
                 <div className="relative">
@@ -635,7 +644,7 @@ export const AppRulesView: React.FC<Props> = ({
                         className="accent-cyan-500"
                       />
                       Lock each app's whole folder
-                      <InfoTip text="Also locks the helper programs an app keeps next to its main .exe (Electron apps like Antigravity, VS Code, Discord). Shared folders such as Windows or Program Files are never locked as a whole." />
+                      <InfoTip text="Include helpers inside the app folder. Clear this box if unrelated programs share that folder. Child apps are handled separately." />
                     </label>
                     <button
                       type="button"
@@ -664,7 +673,7 @@ export const AppRulesView: React.FC<Props> = ({
                   <div>
                     <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 mb-1">
                       <span>Match Scope</span>
-                      <InfoTip text="Portable Env Path & Process Name carry cleanly across other computers." />
+                      <InfoTip text="Choose the app folder for helpers. Choose an exact path for one file. A process name can match unrelated apps with the same filename." />
                     </label>
                     <select
                       value={draftMatchType}
@@ -726,7 +735,7 @@ export const AppRulesView: React.FC<Props> = ({
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" checked={draftAllowLan} onChange={(e) => setDraftAllowLan(e.target.checked)} className="accent-cyan-500" />
                     Allow LAN
-                    <InfoTip text="Permits local 192.168/10/172.16 subnets" />
+                    <InfoTip text="Allow access to nearby printers and shared folders on your local network." />
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" checked={draftBlockIpv6} onChange={(e) => setDraftBlockIpv6(e.target.checked)} className="accent-cyan-500" />

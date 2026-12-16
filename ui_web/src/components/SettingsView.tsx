@@ -64,28 +64,14 @@ export const SettingsView: React.FC<Props> = ({
     }
   };
 
-  const ToggleRow: React.FC<{
-    title: string;
-    tip: string;
-    checked: boolean;
-    onChange: (v: boolean) => void;
-  }> = ({ title, tip, checked, onChange }) => (
-    <div className="flex items-center justify-between gap-4 py-3 border-b border-slate-800/70 last:border-b-0">
-      <div className="flex items-center gap-2 min-w-0">
-        <span className="text-xs font-semibold text-white">{title}</span>
-        <InfoTip text={tip} />
-      </div>
-      <ToggleSwitch checked={checked} onChange={onChange} accent="cyan" ariaLabel={title} />
-    </div>
-  );
 
   return (
     <div className="space-y-5 max-w-4xl">
       <div className="flex items-center gap-2">
-        <h2 className="text-base font-bold text-white">Settings · Zenith VPN 1.0.1</h2>
+        <h2 className="text-base font-bold text-white">Settings · Zenith VPN 1.0.2</h2>
         <InfoTip
           side="bottom"
-          text="Configure global leak guards, portable rule import/export across computers, or optional LocalSystem service mode."
+          text="Change protection defaults, back up your rules or keep Zenith running after a restart."
         />
       </div>
 
@@ -102,7 +88,7 @@ export const SettingsView: React.FC<Props> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-slate-800/70">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-white">Default Mode for Unlisted Apps</span>
-            <InfoTip text="Choose whether apps without explicit rules connect normally, trigger an interactive Ask prompt, or are blocked until whitelisted." />
+            <InfoTip text="Choose what happens to apps you haven’t added. Leave this on Allow to keep other apps working normally." />
           </div>
           <select
             value={settings.unknown_app_mode}
@@ -114,9 +100,9 @@ export const SettingsView: React.FC<Props> = ({
             }
             className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white shrink-0 whitespace-nowrap"
           >
-            <option value="ALLOW_DEFAULT">Permissive (Rule-Based)</option>
+            <option value="ALLOW_DEFAULT">Allow other apps</option>
             <option value="PROMPT">Ask on First Connect</option>
-            <option value="BLOCK_DEFAULT">Strict Whitelist (Block Unknown)</option>
+            <option value="BLOCK_DEFAULT">Block unlisted apps</option>
           </select>
         </div>
 
@@ -128,8 +114,8 @@ export const SettingsView: React.FC<Props> = ({
         />
 
         <ToggleRow
-          title="Prevent DoH / DoT DNS Bypass"
-          tip="Blocks DNS-over-TLS (port 853) and direct public DoH endpoints on non-VPN adapters so protected apps & domains cannot bypass tunnel DNS."
+          title="Restrict encrypted address lookups"
+          tip="Restrict known ways apps can look up websites outside the VPN. Some browsers with custom secure DNS settings may stop loading sites."
           checked={settings.block_doh_bypass}
           onChange={(v) => onUpdateSettings({ ...settings, block_doh_bypass: v })}
         />
@@ -143,7 +129,7 @@ export const SettingsView: React.FC<Props> = ({
 
         <ToggleRow
           title="Allow Local Network (LAN)"
-          tip="Permits private RFC1918 subnets (192.168.x.x, 10.x.x.x, 172.16.x.x) for printers and LAN devices."
+          tip="Allow connections to local printers, shared folders and other devices. Review this on public Wi-Fi."
           checked={settings.allow_lan_globally}
           onChange={(v) => onUpdateSettings({ ...settings, allow_lan_globally: v })}
         />
@@ -168,7 +154,7 @@ export const SettingsView: React.FC<Props> = ({
             <div className="text-xs font-bold text-cyan-300 uppercase tracking-wider flex items-center gap-2">
               <HardDrive className="w-4 h-4" /> Portable Profile
             </div>
-            <InfoTip text="Rules use %LOCALAPPDATA% / %PROGRAMFILES% variables and vendor matchers so config.json carries across any Windows 10/11 PC." />
+            <InfoTip text="Export saves a backup. Import replaces your current rules and settings. Save a backup first and only import files you trust." />
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -193,7 +179,7 @@ export const SettingsView: React.FC<Props> = ({
             <div className="text-xs font-bold text-cyan-300 uppercase tracking-wider flex items-center gap-2">
               <Server className="w-4 h-4" /> Keep protection on after restart
             </div>
-            <InfoTip text="Keeps your rules on all the time: after a restart, and when this window is closed. Locked apps are blocked from the moment Windows starts, until their VPN is up. Your current rules move to the service. Uninstall the service before you delete or move this folder." />
+            <InfoTip text="Install the service to keep protection running after closing Zenith or restarting Windows. Uninstall the service before moving or deleting this folder." />
           </div>
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs text-slate-300">
@@ -222,3 +208,18 @@ export const SettingsView: React.FC<Props> = ({
     </div>
   );
 };
+
+const ToggleRow: React.FC<{
+  title: string;
+  tip: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}> = ({ title, tip, checked, onChange }) => (
+  <div className="flex items-center justify-between gap-4 py-3 border-b border-slate-800/70 last:border-b-0">
+    <div className="flex items-center gap-2 min-w-0">
+      <span className="text-xs font-semibold text-white">{title}</span>
+      <InfoTip text={tip} />
+    </div>
+    <ToggleSwitch checked={checked} onChange={onChange} accent="cyan" ariaLabel={title} />
+  </div>
+);

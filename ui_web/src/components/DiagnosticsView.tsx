@@ -26,10 +26,10 @@ export const DiagnosticsView: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <h2 className="text-base font-bold text-white">Leak Audit & Kernel Verification</h2>
+          <h2 className="text-base font-bold text-white">Leak Audit</h2>
           <InfoTip
             side="bottom"
-            text="Probes each active VPN and physical NIC directly via IP_UNICAST_IF to confirm distinct public exit IPs, DNS isolation, and live Windows BFE filters."
+            text="Run Audit contacts a public IP service through each available connection, including your regular internet. Compare the results with the IP shown inside the locked app."
           />
         </div>
 
@@ -50,7 +50,11 @@ export const DiagnosticsView: React.FC = () => {
       {!report && !loading && (
         <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-10 text-center space-y-2">
           <Stethoscope className="w-9 h-9 text-cyan-500/60 mx-auto" />
-          <div className="text-sm font-semibold text-slate-200">No Audit Run Yet</div>
+          <div className="text-sm font-semibold text-slate-200">Check your connections</div>
+          <p className="mx-auto max-w-md text-sm leading-6 text-slate-300">
+            This sends a test request through each available connection, including your regular internet.
+            Compare the VPN result with the public IP shown inside your locked app.
+          </p>
           <button
             onClick={handleRun}
             className="mt-1 px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-semibold"
@@ -77,7 +81,7 @@ export const DiagnosticsView: React.FC = () => {
           <div className="rounded-2xl border border-slate-800 bg-slate-900/65 overflow-x-auto">
             <div className="px-4 py-3 border-b border-slate-800 text-xs font-bold text-slate-200 flex items-center gap-2">
               <span>Adapter Egress & DNS Probes</span>
-              <InfoTip text="Each socket is pinned with IP_UNICAST_IF + bind(local_ip) to verify its real exit IP independently of OS default routes." />
+              <InfoTip text="Each row tests one network connection. A reachable VPN does not prove that every app is using it." />
             </div>
             <table className="w-full text-left border-collapse text-xs">
               <thead className="bg-slate-950/70 text-[11px] uppercase text-slate-400 border-b border-slate-800">
@@ -119,7 +123,7 @@ export const DiagnosticsView: React.FC = () => {
             <div className="px-4 py-3 border-b border-slate-800 text-xs font-bold text-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span>Windows Filtering Platform (BFE) Filters</span>
-                <InfoTip text="Active kernel-enforced filters in Windows Base Filtering Engine." />
+                <InfoTip text="These are the rules Zenith installed in Windows. One app can need several filters." />
               </div>
               <span className="text-cyan-400 tabular-mono">{report.wfp_filters.length} active</span>
             </div>

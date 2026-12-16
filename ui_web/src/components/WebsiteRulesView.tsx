@@ -81,7 +81,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
         <h2 className="text-base font-bold text-white">Websites & IP Routing</h2>
         <InfoTip
           side="bottom"
-          text="Matches website names when visible. Lock the entire browser for stronger protection."
+          text="Enter example.com without https:// or a page path. Add *.example.com for subdomains. To cover every site, lock the whole browser."
         />
       </div>
 
@@ -95,7 +95,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
             <label className="block text-[11px] font-semibold text-slate-300 mb-1">
               Websites, wildcards or IP ranges (paste many, one per line or comma-separated)
             </label>
-            <textarea
+            <textarea aria-label="Websites or IP ranges"
               value={domainInput}
               onChange={(e) => setDomainInput(e.target.value)}
               onKeyDown={(e) => {
@@ -105,7 +105,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
                 }
               }}
               rows={domainInput.includes('\n') ? 4 : 1}
-              placeholder="ifconfig.me, *.openai.com, 104.16.0.0/12"
+              placeholder="example.com, *.example.com"
               className="w-full px-3 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-white tabular-mono placeholder:text-slate-500 focus:outline-none focus:border-cyan-500 resize-y"
             />
           </div>
@@ -164,7 +164,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-3 text-xs">
-            <Tooltip content="Resolve DNS queries for this domain exclusively inside the target VPN tunnel">
+            <Tooltip content="Look up this site through the VPN. Windows may reuse a cached address.">
               <button
                 type="button"
                 onClick={() => setForceDns(!forceDns)}
@@ -195,6 +195,10 @@ export const WebsiteRulesView: React.FC<Props> = ({
         </div>
       </form>
 
+      <p className="text-xs leading-5 text-slate-400">
+        Enter a domain without https:// or a page path. Press Enter to add, or Shift + Enter for another line.
+        Lock the entire browser in Applications if you need to cover every website.
+      </p>
       {/* Website Rules List */}
       {rules.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-10 text-center space-y-2">
@@ -278,7 +282,7 @@ export const WebsiteRulesView: React.FC<Props> = ({
                   onChange={(v) => onUpsertRule({ ...w, enabled: v })}
                 />
 
-                <Tooltip content="Delete Website Rule">
+                <Tooltip content="Remove this website rule. An app lock still applies to the browser.">
                   <button
                     onClick={() => onDeleteRule(w.id)}
                     aria-label="Delete website rule"

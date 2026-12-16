@@ -44,9 +44,10 @@ Zenith VPN Firewall - Portable Windows 10/11 (x64)
 4. Select your Primary VPN (or assign different VPNs per app/website):
    - ExpressVPN, Windscribe, Hide.me, Hotspot Shield, Tailscale, WireGuard, OpenVPN,
      Windows IKEv2/SSTP, or Mobile Hotspot / USB Tether.
-5. Add Applications or Websites/IPs and select "VPN Only (Strict Kill Switch)".
+5. Open Applications > Lock an app, tick the apps and confirm. Choose VPN Only for custom rules.
    If that VPN disconnects or is offline, selected apps/websites are immediately blocked
    according to your rules. Verify protection before using sensitive apps.
+6. Open Help & setup in the sidebar or read USER_GUIDE.txt for detailed steps.
 
 Notes:
 - All rules are saved portably in .\data\config.json using %LOCALAPPDATA% / %PROGRAMFILES%
@@ -56,6 +57,7 @@ Notes:
 "@
 Set-Content -Path (Join-Path $PortableDir "README.txt") -Value $QuickStart -Encoding UTF8
 
+Copy-Item "$Root\docs\USER_GUIDE.md" "$PortableDir\USER_GUIDE.txt"
 Copy-Item "$Root\LICENSE","$Root\THIRD_PARTY_NOTICES.md" -Destination $PortableDir
 $licenses = New-Item -ItemType Directory -Path "$PortableDir\licenses"
 Copy-Item "$Root\third_party\windivert\LICENSE" "$licenses\WinDivert.txt"

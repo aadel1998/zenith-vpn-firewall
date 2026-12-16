@@ -4,9 +4,15 @@ Choose the VPN that an app or website should use on Windows.<br>
 Lock an app and the programs it starts, including terminals and tools.<br>
 If the VPN drops, Zenith aims to block those connections while leaving other apps online.
 
-**1.0.1.** ExpressVPN drop and recovery were observed on one Windows 11 computer. [See the test results and limits](docs/RELEASE_REVIEW.md). Verify with a non-sensitive app before relying on a rule.
+**1.0.2.** ExpressVPN drop and recovery were observed on one Windows 11 computer. [See the test results and limits](docs/RELEASE_REVIEW.md). Verify with a non-sensitive app before relying on a rule.
 
 ![First run in browser preview](docs/after-dark.png)
+
+## Help and setup
+
+Open **Help & setup** in the sidebar or read the [step-by-step user guide](docs/USER_GUIDE.md). Search for a topic such as Chrome, offline or backup. The same guide is included as USER_GUIDE.txt in the portable ZIP.
+
+![Help and setup in the offline preview](docs/help.png)
 
 ## Quick start
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Activity,
+  BookOpen,
   AppWindow,
   Globe,
   LayoutDashboard,
@@ -12,7 +13,7 @@ import {
 import type { EngineStatus } from '../lib/types';
 import { Tooltip } from './Tooltip';
 
-export type NavTab = 'dashboard' | 'apps' | 'websites' | 'monitor' | 'diagnostics' | 'settings';
+export type NavTab = 'dashboard' | 'apps' | 'websites' | 'monitor' | 'diagnostics' | 'settings' | 'help';
 
 interface Props {
   activeTab: NavTab;
@@ -50,7 +51,7 @@ export const Sidebar: React.FC<Props> = ({
     {
       id: 'apps',
       label: 'Applications',
-      tip: 'Per-app VPN tunnel lock, bypass & firewall rules',
+      tip: 'Choose which apps must use a VPN, including programs they start.',
       icon: <AppWindow className="w-4 h-4" />,
       badge: appRulesCount || undefined,
     },
@@ -64,7 +65,7 @@ export const Sidebar: React.FC<Props> = ({
     {
       id: 'monitor',
       label: 'Live Monitor',
-      tip: 'Real-time TCP, UDP & DNS flow inspection',
+      tip: 'See which apps are connecting and which requests Zenith blocked.',
       icon: <Activity className="w-4 h-4" />,
       badge: pendingPromptsCount || undefined,
       badgeColor: pendingPromptsCount ? 'bg-amber-500 text-slate-950' : undefined,
@@ -78,13 +79,19 @@ export const Sidebar: React.FC<Props> = ({
     {
       id: 'settings',
       label: 'Settings',
-      tip: 'Leak guards, portable profile import/export & service mode',
+      tip: 'Back up rules, set defaults or keep protection running after a restart.',
       icon: <Settings className="w-4 h-4" />,
+    },
+    {
+      id: 'help',
+      label: 'Help & setup',
+      tip: 'Find step-by-step instructions, check a VPN lock or troubleshoot an offline app.',
+      icon: <BookOpen className="w-4 h-4" />,
     },
   ];
 
   return (
-    <aside className="w-56 shrink-0 bg-[#0b101d] border-r border-slate-800/80 flex flex-col justify-between select-none">
+    <aside className="w-56 shrink-0 bg-[#0b101d] border-r border-slate-800/80 flex flex-col justify-between select-none overflow-y-auto">
       <div>
         <div className="px-4 py-4 flex items-center gap-3 border-b border-slate-800/70">
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500/25 to-emerald-500/20 border border-cyan-400/40 flex items-center justify-center shadow-lg shadow-cyan-950/50">
@@ -104,12 +111,13 @@ export const Sidebar: React.FC<Props> = ({
           </div>
         </div>
 
-        <nav className="p-2.5 space-y-1">
+        <nav className="p-2.5 flex flex-col gap-1">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
               <Tooltip key={item.id} content={item.tip} side="right" delayMs={350}>
                 <button
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => onSelectTab(item.id)}
                   className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all relative ${
                     active
@@ -142,13 +150,13 @@ export const Sidebar: React.FC<Props> = ({
 
       <div className="p-3 border-t border-slate-800/70">
         {!status.engine_connected ? (
-          <Tooltip content="Launch elevated ZenithEngine.exe to enable WFP & WinDivert enforcement" side="right">
+          <Tooltip content="Start protection and approve the Windows prompt. If you cancel, Zenith cannot apply new rules." side="right">
             <button
               onClick={onLaunchEngine}
               className="w-full px-3 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
             >
               <ShieldAlert className="w-4 h-4 shrink-0" />
-              <span>Start Kernel Engine</span>
+              <span>Start Engine</span>
             </button>
           </Tooltip>
         ) : (

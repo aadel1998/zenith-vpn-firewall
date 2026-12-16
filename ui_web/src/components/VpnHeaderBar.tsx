@@ -35,7 +35,7 @@ export const VpnHeaderBar: React.FC<Props> = ({
   return (
     <header className="min-h-15 shrink-0 bg-[#0b101d]/95 backdrop-blur border-b border-slate-800/80 px-5 py-2 flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-        <Tooltip content="Turn all protection rules on or off" side="bottom">
+        <Tooltip content="Pause or resume every rule. Pausing may let locked apps use your regular internet connection." side="bottom">
           <button
             onClick={toggleProtection}
             className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap transition-all ${
@@ -54,6 +54,7 @@ export const VpnHeaderBar: React.FC<Props> = ({
           <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">
             Primary VPN
           </span>
+          <InfoTip side="bottom" text="Connect in your VPN app first. Choose its name here to update every rule set to Primary VPN. Auto may choose a different tunnel." />
           <AdapterSelectorControl
             value={settings.primary_vpn}
             adapters={adapters}
@@ -62,7 +63,7 @@ export const VpnHeaderBar: React.FC<Props> = ({
             allowDirectOption={false}
             compact
           />
-          <Tooltip content="Rescan VPN and network adapters" side="bottom">
+          <Tooltip content="VPN missing? Connect it in its own app, then click here to refresh this list." side="bottom">
             <button
               onClick={onRefreshAdapters}
               aria-label="Rescan VPN interfaces"
@@ -87,13 +88,13 @@ export const VpnHeaderBar: React.FC<Props> = ({
           </button>
           <InfoTip
             side="bottom"
-            text="Locks the entire computer exclusively to Primary VPN. Individual VPN-Only rules always enforce their own strict kill switch even when this is OFF."
+            text="Leave this off to lock only selected apps and sites. Turning it on can cut internet access for the whole PC if the primary VPN disconnects."
           />
         </div>
       </div>
 
       <div className="flex items-center gap-2.5 shrink-0">
-        <Tooltip content="Live steered download & upload rate" side="bottom">
+        <Tooltip content="Current download and upload speeds for traffic routed by Zenith." side="bottom">
           <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs tabular-mono">
             <span className="flex items-center gap-1 text-emerald-400">
               <ArrowDown className="w-3.5 h-3.5" />
@@ -108,7 +109,7 @@ export const VpnHeaderBar: React.FC<Props> = ({
         </Tooltip>
 
         {bridge.isWebView() && (
-          <Tooltip content="Minimize to System Tray" side="bottom">
+          <Tooltip content="Hide this window and keep Zenith running. Use the icon near the Windows clock to return." side="bottom">
             <button
               onClick={() => bridge.hideToTray()}
               aria-label="Minimize to tray"
